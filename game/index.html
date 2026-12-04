@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="data:,">
+  <title>星尘远航 · STARDUST VOYAGE</title>
+  <style>
+    :root {
+      --bg-deep: #040914;
+      --panel-bg: rgba(8, 17, 34, 0.9);
+      --panel-border: rgba(94, 198, 228, 0.28);
+      --accent-cyan: #5ff5e0;
+      --accent-amber: #f6c25b;
+      --accent-danger: #ff6b6b;
+      --text-main: #edf6ff;
+      --text-muted: #93b3cc;
+      --font-sans: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-deep);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      user-select: none;
+    }
+
+    /* Main Application Grid: Top HUD + Left Canvas Stage + Right Discovery Log */
+    #app-shell {
+      display: grid;
+      grid-template-rows: 62px 1fr;
+      grid-template-columns: 1fr 308px;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    /* Top Resource HUD Bar */
+    #top-hud {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 16px;
+      background: linear-gradient(180deg, rgba(10, 22, 44, 0.96), rgba(6, 14, 28, 0.94));
+      border-bottom: 1px solid var(--panel-border);
+      z-index: 20;
+    }
+
+    .brand-block {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      white-space: nowrap;
+    }
+
+    .brand-title {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      color: var(--accent-cyan);
+      text-shadow: 0 0 12px rgba(95, 245, 224, 0.35);
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      color: var(--accent-amber);
+      opacity: 0.9;
+    }
+
+    .hud-metrics {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+      justify-content: center;
+    }
+
+    .metric-chip {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 6px 12px;
+      background: rgba(14, 30, 56, 0.85);
+      border: 1px solid rgba(114, 198, 230, 0.28);
+      border-radius: 8px;
+      min-width: 116px;
+    }
+
+    .metric-chip.fuel-chip { min-width: 158px; }
+    .metric-chip.mid { border-color: rgba(246, 194, 91, 0.65); }
+    .metric-chip.low {
+      border-color: rgba(255, 107, 107, 0.85);
+      background: rgba(66, 18, 28, 0.72);
+    }
+
+    .metric-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      letter-spacing: 0.6px;
+      display: block;
+      line-height: 1.1;
+    }
+
+    .metric-value {
+      font-size: 19px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.15;
+    }
+
+    .val-fuel { color: var(--accent-cyan); }
+    .metric-chip.mid .val-fuel { color: var(--accent-amber); }
+    .metric-chip.low .val-fuel { color: var(--accent-danger); }
+    .val-ore { color: var(--accent-amber); }
+    .val-stardust { color: #7ef9e8; }
+    .val-codex { color: #ffe08a; }
+    .val-meta { color: #cfe6fa; font-size: 16px; }
+
+    .fuel-track {
+      width: 56px;
+      height: 8px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+
+    .fuel-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #3bd6c6, #5ff5e0);
+      transition: width 0.15s linear;
+    }
+
+    .metric-chip.mid .fuel-fill { background: linear-gradient(90deg, #e59a38, #f6c25b); }
+    .metric-chip.low .fuel-fill { background: linear-gradient(90deg, #e04646, #ff7b6b); }
+
+    .hud-buttons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .hud-btn {
+      padding: 7px 11px;
+      border-radius: 7px;
+      border: 1px solid rgba(114, 198, 230, 0.35);
+      background: rgba(18, 40, 72, 0.85);
+      color: var(--text-main);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .hud-btn:hover {
+      background: rgba(32, 72, 118, 0.95);
+      border-color: var(--accent-cyan);
+    }
+
+    .hud-btn.muted {
+      color: var(--text-muted);
+      border-color: rgba(147, 179, 204, 0.25);
+    }
+
+    /* Interactive Space Chart Stage */
+    #canvas-stage {
+      position: relative;
+      overflow: hidden;
+      background: var(--bg-deep);
+    }
+
+    #space-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Status Callout Banner */
+    #status-banner {
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 18px;
+      border-radius: 999px;
+      background: rgba(7, 18, 36, 0.88);
+      border: 1px solid rgba(95, 245, 224, 0.55);
+      color: var(--accent-cyan);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      white-space: nowrap;
+      z-index: 12;
+    }
+
+    #status-banner.visible { opacity: 1; }
+    #status-banner[data-accent="gold"] {
+      border-color: rgba(246, 194, 91, 0.78);
+      color: #ffe08a;
+      background: rgba(28, 22, 10, 0.9);
+    }
+    #status-banner[data-accent="warn"] {
+      border-color: rgba(255, 107, 107, 0.78);
+      color: #ff9c9c;
+    }
+
+    /* Bottom-left Target Telemetry & Action Strip */
+    #target-dock {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 14px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45);
+      z-index: 10;
+      max-width: calc(100% - 28px);
+    }
+
+    .target-info { min-width: 245px; }
+    #target-name {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--accent-cyan);
+    }
+    #target-meta {
+      font-size: 12px;
+      color: var(--accent-amber);
+      font-weight: 600;
+      margin-top: 2px;
+    }
+    #target-hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .dock-actions {
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .action-btn {
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(95, 245, 224, 0.48);
+      background: linear-gradient(180deg, rgba(24, 72, 92, 0.92), rgba(14, 44, 62, 0.92));
+      color: #ecfffd;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .action-btn:hover:not(:disabled) {
+      border-color: var(--accent-cyan);
+      background: linear-gradient(180deg, rgba(32, 98, 122, 0.96), rgba(18, 60, 82, 0.96));
+    }
+
+    .action-btn.amber {
+      border-color: rgba(246, 194, 91, 0.55);
+      background: linear-gradient(180deg, rgba(84, 58, 22, 0.92), rgba(52, 34, 12, 0.92));
+      color: #fff3d1;
+    }
+
+    .action-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    /* Right Persistent Discovery Log Panel */
+    #log-panel {
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(180deg, rgba(9, 19, 38, 0.97), rgba(5, 11, 24, 0.98));
+      border-left: 1px solid var(--panel-border);
+      overflow: hidden;
+      z-index: 15;
+    }
+
+    .log-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border-bottom: 1px solid rgba(94, 198, 228, 0.22);
+      background: rgba(14, 30, 56, 0.6);
+    }
+
+    .log-panel-header h2 {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      color: var(--accent-cyan);
+    }
+
+    #log-count {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent-amber);
+    }
+
+    #log-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .log-entry {
+      padding: 9px 11px;
+      border-radius: 8px;
+      background: rgba(13, 27, 50, 0.78);
+      border: 1px solid rgba(114, 184, 218, 0.22);
+      border-left: 3px solid rgba(114, 184, 218, 0.55);
+    }
+
+    .log-entry.is-highlight {
+      background: linear-gradient(135deg, rgba(18, 66, 78, 0.92), rgba(16, 36, 62, 0.92));
+      border-color: rgba(95, 245, 224, 0.78);
+      border-left: 4px solid var(--accent-cyan);
+      box-shadow: 0 0 18px rgba(95, 245, 224, 0.24);
+    }
+
+    .log-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px;
+    }
+
+    .log-badge {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(95, 245, 224, 0.16);
+      color: var(--accent-cyan);
+    }
+
+    .badge-采集, .badge-精炼, .badge-对接, .badge-贸易 {
+      background: rgba(246, 194, 91, 0.18);
+      color: var(--accent-amber);
+    }
+
+    .badge-信标, .badge-归航 {
+      background: rgba(255, 214, 102, 0.25);
+      color: #ffe28a;
+    }
+
+    .log-time {
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+
+    .log-title {
+      font-size: 14px;
+      font-weight: 800;
+      color: #f4faff;
+      line-height: 1.3;
+    }
+
+    .log-detail {
+      font-size: 12px;
+      color: #b7d3e8;
+      line-height: 1.4;
+      margin-top: 3px;
+    }
+
+    .log-footer {
+      padding: 8px 12px;
+      border-top: 1px solid rgba(94, 198, 228, 0.18);
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.45;
+      background: rgba(7, 15, 30, 0.88);
+    }
+
+    /* Hover Tooltip */
+    #hover-tooltip {
+      position: fixed;
+      pointer-events: none;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: rgba(6, 15, 30, 0.94);
+      border: 1px solid rgba(95, 245, 224, 0.55);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      transition: opacity 0.12s;
+      z-index: 30;
+    }
+    #hover-tooltip.visible { opacity: 1; }
+    .tt-name { font-size: 14px; font-weight: 800; color: var(--accent-cyan); }
+    .tt-name span { font-size: 12px; font-weight: 600; color: var(--accent-amber); margin-left: 4px; }
+    .tt-row { font-size: 12px; color: var(--text-main); margin-top: 3px; }
+    .tt-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+
+    /* Modal Overlay (Codex, Pause, Victory, Failure) */
+    #modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 8, 18, 0.76);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 40;
+      padding: 20px;
+    }
+    #modal-overlay.open { display: flex; }
+
+    #modal-content {
+      width: min(860px, 95vw);
+      max-height: 88vh;
+      overflow-y: auto;
+      background: linear-gradient(180deg, #0c1b34, #081326);
+      border: 1px solid rgba(95, 245, 224, 0.45);
+      border-radius: 14px;
+      padding: 22px 24px;
+      box-shadow: 0 18px 56px rgba(0, 0, 0, 0.65);
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .modal-header h2 { font-size: 20px; color: var(--accent-cyan); }
+    .modal-header p { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
+
+    .codex-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 11px;
+    }
+
+    .codex-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 12px;
+      border-radius: 10px;
+      background: rgba(12, 28, 54, 0.85);
+      border: 1px solid rgba(114, 198, 230, 0.22);
+      cursor: pointer;
+    }
+    .codex-card.scanned { border-color: rgba(95, 245, 224, 0.55); }
+    .codex-card:hover { background: rgba(20, 44, 78, 0.92); }
+    .codex-orb { width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0; margin-top: 2px; }
+    .codex-title { display: flex; align-items: baseline; gap: 6px; font-weight: 800; font-size: 15px; }
+    .codex-title small { color: var(--accent-amber); font-size: 12px; }
+    .codex-tag {
+      margin-left: auto;
+      font-style: normal;
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(95, 245, 224, 0.16);
+      color: var(--accent-cyan);
+    }
+    .codex-card.unscanned .codex-tag { background: rgba(255, 255, 255, 0.08); color: var(--text-muted); }
+    .codex-lore { font-size: 12px; color: #cde2f4; margin-top: 4px; line-height: 1.4; }
+    .codex-perk { font-size: 11px; color: var(--accent-amber); margin-top: 5px; font-weight: 700; }
+
+    .modal-center { text-align: center; padding: 8px 6px; }
+    .modal-center h2 { font-size: 24px; color: var(--accent-cyan); margin-top: 8px; }
+    .modal-sub { font-size: 14px; color: var(--text-muted); margin-top: 6px; }
+
+    .grade-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 78px;
+      height: 78px;
+      border-radius: 50%;
+      font-size: 28px;
+      font-weight: 900;
+      margin: 0 auto 4px;
+    }
+    .grade-win {
+      background: radial-gradient(circle, rgba(246, 194, 91, 0.35), rgba(95, 245, 224, 0.16));
+      border: 3px solid var(--accent-amber);
+      color: #ffe599;
+    }
+    .grade-fail {
+      background: rgba(255, 107, 107, 0.18);
+      border: 3px solid var(--accent-danger);
+      color: #ff9c9c;
+      font-size: 22px;
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin: 18px 0;
+    }
+    .sum-card {
+      padding: 12px 10px;
+      border-radius: 10px;
+      background: rgba(14, 30, 58, 0.85);
+      border: 1px solid rgba(114, 198, 230, 0.25);
+    }
+    .sum-card span { display: block; font-size: 12px; color: var(--text-muted); }
+    .sum-card b { display: block; font-size: 20px; color: var(--text-main); margin-top: 4px; }
+    .sum-card small { display: block; font-size: 11px; color: var(--accent-amber); margin-top: 3px; }
+
+    .help-box {
+      text-align: left;
+      margin: 16px auto;
+      max-width: 520px;
+      padding: 14px 18px;
+      border-radius: 10px;
+      background: rgba(12, 26, 48, 0.85);
+      border: 1px solid rgba(114, 198, 230, 0.22);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 13px;
+      color: #d3e7f8;
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 18px;
+    }
+
+    .btn-primary, .btn-secondary {
+      padding: 10px 20px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .btn-primary {
+      border: 1px solid var(--accent-cyan);
+      background: linear-gradient(180deg, #1b6f7c, #11475a);
+      color: #f0fffd;
+    }
+    .btn-secondary {
+      border: 1px solid rgba(147, 179, 204, 0.4);
+      background: rgba(20, 38, 66, 0.88);
+      color: var(--text-main);
+    }
+  </style>
+</head>
+<body>
+  <div id="app-shell">
+    <header id="top-hud">
+      <div class="brand-block">
+        <span class="brand-title">星尘远航</span>
+        <span class="brand-sub">STARDUST VOYAGE</span>
+      </div>
+
+      <div class="hud-metrics">
+        <div class="metric-chip fuel-chip" id="hud-fuel-chip">
+          <div>
+            <span class="metric-label">燃料 FUEL</span>
+            <div class="metric-value val-fuel" id="hud-fuel-val">100%</div>
+          </div>
+          <div class="fuel-track"><div class="fuel-fill" id="hud-fuel-bar"></div></div>
+        </div>
+
+        <div class="metric-chip">
+          <div>
+            <span class="metric-label">矿石 ORE</span>
+            <div class="metric-value val-ore" id="hud-ore-val">30</div>
+          </div>
+        </div>
+
+        <div class="metric-chip">
+          <div>
+            <span class="metric-label">星尘 DUST</span>
+            <div class="metric-value val-stardust" id="hud-stardust-val">50</div>
+          </div>
+        </div>
+
+        <div class="metric-chip">
+          <div>
+            <span class="metric-label">图鉴 CODEX</span>
+            <div class="metric-value val-codex" id="hud-codex-val">0 / 8</div>
+          </div>
+        </div>
+
+        <div class="metric-chip">
+          <div>
+            <span class="metric-label">航速 / 用时</span>
+            <div class="metric-value val-meta"><span id="hud-speed-val">0 m/s</span> · <span id="hud-time-val">00:00</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-buttons">
+        <button class="hud-btn" id="btn-codex">图鉴 [M]</button>
+        <button class="hud-btn" id="btn-center">回中 [C]</button>
+        <button class="hud-btn" id="btn-mute">音效开</button>
+        <button class="hud-btn" id="btn-pause">暂停</button>
+      </div>
+    </header>
+
+    <main id="canvas-stage">
+      <canvas id="space-canvas"></canvas>
+      <div id="status-banner" data-accent="cyan"></div>
+
+      <section id="target-dock">
+        <div class="target-info">
+          <div id="target-name">白露 · 霜原行星</div>
+          <div id="target-meta">距离 0 AU | 预计耗油 0%</div>
+          <div id="target-hint">靠近后按 [E] 扫描，按 [Space] 采集矿石</div>
+        </div>
+        <div class="dock-actions">
+          <button class="action-btn" id="btn-scan">扫描 [E]</button>
+          <button class="action-btn amber" id="btn-mine">采集/对接 [Space]</button>
+          <button class="action-btn" id="btn-refine">矿石炼油 [F]</button>
+        </div>
+      </section>
+    </main>
+
+    <aside id="log-panel">
+      <div class="log-panel-header">
+        <h2>发现日志 · SURVEY LOG</h2>
+        <span id="log-count">1 条记录</span>
+      </div>
+      <div id="log-list"></div>
+      <div class="log-footer">
+        WASD 推进 · Shift 制动 · 滚轮缩放 · 拖拽星图<br>
+        点击天体设导航 · E 扫描 · Space 采集/对接 · M 图鉴
+      </div>
+    </aside>
+  </div>
+
+  <div id="hover-tooltip"></div>
+
+  <div id="modal-overlay">
+    <div id="modal-content"></div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
