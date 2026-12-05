@@ -1,9 +1,5 @@
-// Hand-in packager for Stardust Voyage (Node 22 standard library + vendor/makefun-game.ts).
-// Copies game/ and screenshots/ to the output directory and writes canonical dossier.json.
-
 import {
   copyFileSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -12,64 +8,111 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier } from './vendor/makefun-game.ts';
+import {
+  buildDossier,
+  DossierError,
+  type DossierCaps,
+} from './vendor/makefun-game.ts';
 
-const REPO_ROOT = dirname(fileURLToPath(import.meta.url));
-const OUTPUT_DIR = resolve(process.env.MAKEFUN_OUTPUT_DIR || '/output');
-
-const DOSSIER_CAPS = {
-  text_max_bytes: 163840,
-  screenshots: { max: 4, max_bytes: 262144 },
+const COMPETITION_CAPS: DossierCaps = {
+  text_max_bytes: 163_840,
+  screenshots: { max: 4, max_bytes: 262_144 },
   game_max_files: 993,
-  game_max_bytes: 50331648,
+  game_max_bytes: 50_331_648,
+  game_path_max_bytes: 1_000,
 };
 
-/** Recursively copy plain files and directories in deterministic code-unit order. */
-function copyTreeDeterministic(srcDir: string, dstDir: string): void {
-  if (!existsSync(srcDir) || !lstatSync(srcDir).isDirectory()) {
-    throw new Error(`Missing required source directory: ${srcDir}`);
+function compareCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function copyTreeDeterministic(srcDir: string, dstDir: string, label: string): void {
+  const srcStat = lstatSync(srcDir);
+  if (!srcStat.isDirectory()) {
+    throw new Error(`${label}: expected a directory at ${srcDir}`);
   }
   mkdirSync(dstDir, { recursive: true });
-  const entries = readdirSync(srcDir, { withFileTypes: true }).sort((a, b) =>
-    a.name < b.name ? -1 : a.name > b.name ? 1 : 0
-  );
 
-  for (const entry of entries) {
-    const srcPath = join(srcDir, entry.name);
-    const dstPath = join(dstDir, entry.name);
-    const st = lstatSync(srcPath);
-    if (st.isDirectory()) {
-      copyTreeDeterministic(srcPath, dstPath);
-    } else if (st.isFile()) {
+  const entries = readdirSync(srcDir, { withFileTypes: true })
+    .map((entry) => entry.name)
+    .sort(compareCodeUnit);
+
+  for (const name of entries) {
+    const srcPath = join(srcDir, name);
+    const dstPath = join(dstDir, name);
+    const stat = lstatSync(srcPath);
+
+    if (stat.isDirectory()) {
+      copyTreeDeterministic(srcPath, dstPath, `${label}/${name}`);
+    } else if (stat.isFile()) {
       copyFileSync(srcPath, dstPath);
     } else {
-      throw new Error(`Unsupported special file or symlink in tree: ${srcPath}`);
+      throw new Error(`${label}/${name}: unsupported non-regular entry (symlink or special file)`);
     }
   }
 }
 
-function main(): void {
-  const outGame = join(OUTPUT_DIR, 'game');
-  const outShots = join(OUTPUT_DIR, 'screenshots');
-  const outDossier = join(OUTPUT_DIR, 'dossier.json');
+function copyScreenshotsDeterministic(srcDir: string, dstDir: string): void {
+  const srcStat = lstatSync(srcDir);
+  if (!srcStat.isDirectory()) {
+    throw new Error(`screenshots: expected a directory at ${srcDir}`);
+  }
+  mkdirSync(dstDir, { recursive: true });
 
-  mkdirSync(OUTPUT_DIR, { recursive: true });
-  rmSync(outGame, { recursive: true, force: true });
-  rmSync(outShots, { recursive: true, force: true });
-  rmSync(outDossier, { force: true });
+  const names = readdirSync(srcDir, { withFileTypes: true })
+    .filter((entry) => !entry.name.startsWith('.'))
+    .map((entry) => entry.name)
+    .sort(compareCodeUnit);
 
-  copyTreeDeterministic(join(REPO_ROOT, 'game'), outGame);
-  copyTreeDeterministic(join(REPO_ROOT, 'screenshots'), outShots);
+  for (const name of names) {
+    const srcPath = join(srcDir, name);
+    const stat = lstatSync(srcPath);
+    if (!stat.isFile()) {
+      throw new Error(`screenshots/${name}: expected a regular image file`);
+    }
+    copyFileSync(srcPath, join(dstDir, name));
+  }
+}
 
-  const dossierBytes = buildDossier(OUTPUT_DIR, DOSSIER_CAPS);
-  writeFileSync(outDossier, dossierBytes);
-  console.log(`Wrote ${outDossier} (${dossierBytes.byteLength} bytes)`);
+function resolveOutputDir(): string {
+  const raw = process.env.MAKEFUN_OUTPUT_DIR;
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    return resolve(raw.trim());
+  }
+  return '/output';
+}
+
+function run(): void {
+  const repoRoot = dirname(fileURLToPath(import.meta.url));
+  const outputDir = resolveOutputDir();
+  const srcGameDir = join(repoRoot, 'game');
+  const srcShotsDir = join(repoRoot, 'screenshots');
+
+  const outGameDir = join(outputDir, 'game');
+  const outShotsDir = join(outputDir, 'screenshots');
+  const outDossierPath = join(outputDir, 'dossier.json');
+
+  mkdirSync(outputDir, { recursive: true });
+  rmSync(outGameDir, { recursive: true, force: true });
+  rmSync(outShotsDir, { recursive: true, force: true });
+  rmSync(outDossierPath, { force: true });
+
+  copyTreeDeterministic(srcGameDir, outGameDir, 'game');
+  copyScreenshotsDeterministic(srcShotsDir, outShotsDir);
+
+  const dossierBytes = buildDossier(outputDir, COMPETITION_CAPS);
+  writeFileSync(outDossierPath, dossierBytes);
 }
 
 try {
-  main();
-} catch (err: unknown) {
-  const msg = err instanceof Error ? err.message : String(err);
-  console.error(`main.ts failed: ${msg}`);
+  run();
+} catch (err) {
+  if (err instanceof DossierError) {
+    const detail = err.limit ? ` [limit: ${err.limit}]` : '';
+    process.stderr.write(`DossierError${detail}: ${err.message}\n`);
+  } else {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`Package failed: ${message}\n`);
+  }
   process.exit(1);
 }

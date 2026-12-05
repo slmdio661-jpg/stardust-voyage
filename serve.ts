@@ -1,13 +1,7 @@
-// Minimal zero-dependency static HTTP server serving only game/ for local play and screenshots.
-
-import { createServer } from 'node:http';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, extname, join, resolve } from 'node:path';
+import { createReadStream, lstatSync, realpathSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-const REPO_ROOT = dirname(fileURLToPath(import.meta.url));
-const GAME_ROOT = resolve(REPO_ROOT, 'game');
-const PORT = Number(process.env.PORT || process.argv[2] || 8080);
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -19,41 +13,205 @@ const MIME_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.wasm': 'application/wasm',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
-const server = createServer((req, res) => {
-  const rawUrl = req.url || '/';
-  const pathname = new URL(rawUrl, 'http://localhost').pathname;
-  const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const fullPath = resolve(GAME_ROOT, relPath);
+const DEFAULT_HOST = '127.0.0.1';
+const DEFAULT_PORT = 8080;
 
-  // Prevent escaping outside game/
-  if (fullPath !== GAME_ROOT && !fullPath.startsWith(`${GAME_ROOT}/`)) {
-    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Forbidden');
-    return;
+function parsePortValue(raw: string, source: string): number {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid port from ${source}: "${raw}" (must be an integer 1..65535)`);
+  }
+  const value = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(value) || value < 1 || value > 65535) {
+    throw new Error(`Port out of range from ${source}: ${value} (must be 1..65535)`);
+  }
+  return value;
+}
+
+function parseCliPort(argv: readonly string[], envPort: string | undefined): number {
+  let explicitPort: number | null = null;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--port' || arg === '-p') {
+      const next = argv[i + 1];
+      if (next === undefined) {
+        throw new Error(`Missing value after ${arg}`);
+      }
+      explicitPort = parsePortValue(next, arg);
+      i++;
+      continue;
+    }
+    if (arg.startsWith('--port=')) {
+      explicitPort = parsePortValue(arg.slice('--port='.length), '--port');
+      continue;
+    }
+    if (arg.startsWith('-p=')) {
+      explicitPort = parsePortValue(arg.slice('-p='.length), '-p');
+      continue;
+    }
+    if (!arg.startsWith('-') && /^\d+$/.test(arg)) {
+      explicitPort = parsePortValue(arg, 'positional argument');
+    }
   }
 
-  let target = fullPath;
-  if (existsSync(target) && statSync(target).isDirectory()) {
-    target = join(target, 'index.html');
+  if (explicitPort !== null) {
+    return explicitPort;
   }
-
-  if (!existsSync(target) || !statSync(target).isFile()) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Not Found');
-    return;
+  if (typeof envPort === 'string' && envPort.trim().length > 0) {
+    return parsePortValue(envPort, 'PORT');
   }
+  return DEFAULT_PORT;
+}
 
-  const ext = extname(target).toLowerCase();
-  const mime = MIME_TYPES[ext] || 'application/octet-stream';
-  res.writeHead(200, {
-    'Content-Type': mime,
+function isInsideRoot(rootDir: string, candidatePath: string): boolean {
+  const rel = relative(rootDir, candidatePath);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+function sendPlain(res: ServerResponse, status: number, body: string): void {
+  res.writeHead(status, {
+    'Content-Type': 'text/plain; charset=utf-8',
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
   });
-  res.end(readFileSync(target));
-});
+  res.end(body);
+}
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Stardust Voyage serving game/ at http://127.0.0.1:${PORT}/`);
-});
+function handleRequest(gameRoot: string, req: IncomingMessage, res: ServerResponse): void {
+  const method = req.method ?? 'GET';
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.writeHead(405, {
+      Allow: 'GET, HEAD',
+      'Cache-Control': 'no-store',
+      'Content-Type': 'text/plain; charset=utf-8',
+    });
+    res.end('Method Not Allowed\n');
+    return;
+  }
+
+  let pathname: string;
+  try {
+    const rawUrl = req.url ?? '/';
+    const rawPathOnly = rawUrl.split(/[?#]/, 1)[0] ?? '/';
+    const decodedRaw = decodeURIComponent(rawPathOnly);
+    if (decodedRaw.includes('\0') || decodedRaw.includes('\\')) {
+      sendPlain(res, 403, 'Forbidden\n');
+      return;
+    }
+    if (decodedRaw.split('/').some((seg) => seg === '..')) {
+      sendPlain(res, 403, 'Forbidden\n');
+      return;
+    }
+    const parsedUrl = new URL(rawUrl, `http://${DEFAULT_HOST}`);
+    pathname = decodeURIComponent(parsedUrl.pathname);
+  } catch {
+    sendPlain(res, 400, 'Bad Request\n');
+    return;
+  }
+
+  const normalizedRel = pathname.replace(/^\/+/, '');
+  const targetRel = normalizedRel === '' || pathname.endsWith('/')
+    ? join(normalizedRel, 'index.html')
+    : normalizedRel;
+
+  const resolvedPath = resolve(gameRoot, targetRel);
+  if (!isInsideRoot(gameRoot, resolvedPath)) {
+    sendPlain(res, 403, 'Forbidden\n');
+    return;
+  }
+
+  let stat;
+  try {
+    stat = lstatSync(resolvedPath);
+  } catch {
+    sendPlain(res, 404, 'Not Found\n');
+    return;
+  }
+
+  let filePath = resolvedPath;
+  if (stat.isDirectory()) {
+    filePath = join(resolvedPath, 'index.html');
+    try {
+      stat = lstatSync(filePath);
+    } catch {
+      sendPlain(res, 404, 'Not Found\n');
+      return;
+    }
+  }
+
+  if (!stat.isFile()) {
+    sendPlain(res, 403, 'Forbidden\n');
+    return;
+  }
+
+  let realFile: string;
+  try {
+    realFile = realpathSync(filePath);
+  } catch {
+    sendPlain(res, 404, 'Not Found\n');
+    return;
+  }
+  if (!isInsideRoot(gameRoot, realFile)) {
+    sendPlain(res, 403, 'Forbidden\n');
+    return;
+  }
+
+  const ext = extname(realFile).toLowerCase();
+  const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+
+  res.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Length': String(stat.size),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+
+  if (method === 'HEAD') {
+    res.end();
+    return;
+  }
+
+  const stream = createReadStream(realFile);
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      sendPlain(res, 500, 'Internal Server Error\n');
+    } else {
+      res.destroy();
+    }
+  });
+  stream.pipe(res);
+}
+
+function main(): void {
+  const port = parseCliPort(process.argv.slice(2), process.env.PORT);
+  const repoRoot = dirname(fileURLToPath(import.meta.url));
+  const gameRoot = realpathSync(join(repoRoot, 'game'));
+
+  const server = createServer((req, res) => {
+    handleRequest(gameRoot, req, res);
+  });
+
+  server.listen(port, DEFAULT_HOST, () => {
+    process.stdout.write(`Serving game/ at http://${DEFAULT_HOST}:${port}/\n`);
+  });
+
+  const shutdown = (): void => {
+    server.close(() => process.exit(0));
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+try {
+  main();
+} catch (err) {
+  const message = err instanceof Error ? err.message : String(err);
+  process.stderr.write(`serve.ts error: ${message}\n`);
+  process.exit(1);
+}
