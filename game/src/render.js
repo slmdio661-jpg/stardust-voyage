@@ -1,1231 +1,232 @@
-// Pure Canvas 2D vector renderer for Stardust Voyage.
-// Draws deep-space nebulae, star-chart grid, celestial bodies, rings, ship, scan pulses, and nav vectors.
+// Master star-chart compositor, survey ship, nebulae, hazards, routes, and radar (deterministic).
+import{renderCentralStar,renderCelestialBody,renderHomeboundBeacon}from'./planets.js';
+import{renderCloseupScene}from'./closeup.js';
+import{renderParticles}from'./particles.js';
+import{computeRouteComparison}from'./hazards.js';
+import{CODEX_TOTAL,WORLD_RADIUS}from'./world.js';
 
-import { WORLD_RADIUS } from './world.js';
-import { estimateFuelTo } from './ship.js';
+const FONT='"PingFang SC","Microsoft YaHei",sans-serif',TAU=Math.PI*2,C=Math.cos,S=Math.sin;
+const wrap=(v,sp)=>((((v+sp*.5)%sp)+sp)%sp)-sp*.5;
+const rg=(c,a,b,r0,d,e,r1,s)=>{const g=c.createRadialGradient(a,b,r0,d,e,r1);for(const[o,k]of s)g.addColorStop(o,k);return g;};
+const lg=(c,a,b,d,e,s)=>{const g=c.createLinearGradient(a,b,d,e);for(const[o,k]of s)g.addColorStop(o,k);return g;};
+const dc=(c,x,y,r,f,st,lw=1)=>{if(r<=0)return;c.beginPath();c.arc(x,y,r,0,TAU);if(f){c.fillStyle=f;c.fill();}if(st){c.strokeStyle=st;c.lineWidth=lw;c.stroke();}};
+const ln=(c,a,b,d,e,st,lw=1)=>{c.strokeStyle=st;c.lineWidth=lw;c.beginPath();c.moveTo(a,b);c.lineTo(d,e);c.stroke();};
+const pl=(c,pts,f,st,lw=1,cl=true)=>{c.beginPath();pts.forEach(([x,y],k)=>k?c.lineTo(x,y):c.moveTo(x,y));if(cl)c.closePath();if(f){c.fillStyle=f;c.fill();}if(st){c.strokeStyle=st;c.lineWidth=lw;c.stroke();}};
+const at=(c,x,y,fn)=>{c.save();c.translate(x||0,y||0);fn();c.restore();};
+const lite=(c,fn)=>{c.save();c.globalCompositeOperation='lighter';fn();c.restore();};
+const pill=(c,x,y,w,h,r)=>{const k=Math.min(r,h*.5,w*.5);c.beginPath();c.moveTo(x+k,y);c.lineTo(x+w-k,y);c.quadraticCurveTo(x+w,y,x+w,y+k);c.lineTo(x+w,y+h-k);c.quadraticCurveTo(x+w,y+h,x+w-k,y+h);c.lineTo(x+k,y+h);c.quadraticCurveTo(x,y+h,x,y+h-k);c.lineTo(x,y+k);c.quadraticCurveTo(x,y,x+k,y);c.closePath();};
+const tagBox=(c,x,y,txt,bg,bd,fg,h=23,pad=18)=>{const tw=c.measureText(txt).width+pad;c.fillStyle=bg;c.strokeStyle=bd;c.lineWidth=1.3;pill(c,x-tw*.5,y-h*.5,tw,h,h*.5);c.fill();c.stroke();c.fillStyle=fg;c.textAlign='center';c.fillText(txt,x,y+4);};
 
-/** Render one complete frame of the star map and ship onto the 2D context. */
-export function renderScene(ctx, width, height, state) {
-  const { world, ship, survey, camera, selectedTarget, hoveredObject, time } = state;
-
-  ctx.save();
-  drawBackdrop(ctx, width, height, world, camera, time);
-
-  // Transform into world camera coordinates
-  ctx.save();
-  ctx.translate(width * 0.5, height * 0.5);
-  ctx.scale(camera.zoom, camera.zoom);
-  ctx.translate(-camera.x, -camera.y);
-
-  drawStarChartGrid(ctx, world, selectedTarget, camera.zoom);
-  drawStar(ctx, world.star, camera.zoom, time);
-
-  // Navigation line beneath ship and target for clean legibility
-  if (selectedTarget) {
-    drawNavigationVector(ctx, ship, selectedTarget, camera.zoom, time);
-  }
-
-  // Draw anomalies
-  for (const anomaly of world.anomalies) {
-    if (!anomaly.resolved) {
-      drawAnomaly(ctx, anomaly, selectedTarget, hoveredObject, camera.zoom, time);
+export function renderStarfieldBackdrop(c,world,cam,w,h,t){
+  const cx=cam?.x||0,cy=cam?.y||0,z=cam?.zoom||1;
+  c.fillStyle=rg(c,w*.45,h*.42,40,w*.5,h*.5,Math.max(w,h)*.92,[[0,'#0f1c3a'],[.52,'#091228'],[1,'#040815']]);c.fillRect(0,0,w,h);
+  at(c,w*.5,h*.5,()=>{c.rotate(-.46);c.fillStyle=lg(c,0,-h*.42,0,h*.42,[[0,'#204a9400'],[.35,'#305eae1c'],[.5,'#744ab221'],[.68,'#2a86ac1a'],[1,'#204a9400']]);c.fillRect(-w,-h*.42,w*2,h*.84);});
+  lite(c,()=>{
+    const nSp=Math.max(w,h)*2.15,sc=.78+Math.min(.45,z*.25);
+    for(const n of world?.nebulae||[]){
+      const p=n.parallax||.3,sx=w*.5+wrap((n.x||0)-cx*p,nSp),sy=h*.5+wrap((n.y||0)-cy*p,nSp),rx=(n.rx||260)*sc,ry=(n.ry||170)*sc;
+      if(sx+rx<-40||sx-rx>w+40||sy+ry<-40||sy-ry>h+40)continue;
+      at(c,sx,sy,()=>{c.rotate(n.rotation||0);c.scale(1,ry/rx);c.globalAlpha=Math.min(.54,(n.alpha||.16)*1.45);dc(c,0,0,rx,rg(c,0,0,rx*.05,0,0,rx,[[0,n.colorInner||'#3ec6e08c'],[.52,n.colorMid||'#7048d047'],[1,'#0000']]));});
     }
-  }
-
-  // Draw all 8 surveyable celestial bodies
-  for (const body of world.bodies) {
-    drawBody(ctx, body, ship, selectedTarget, hoveredObject, camera.zoom, time);
-  }
-
-  // Draw the outer Homebound Beacon
-  drawBeacon(ctx, world.beacon, ship, survey, selectedTarget, hoveredObject, camera.zoom, time);
-
-  // Draw active scan waves, scan lock reticle, and mining beam
-  drawSurveyEffects(ctx, ship, survey, time);
-
-  // Draw survey ship, exhaust trail, sparks, and velocity drift arrow
-  drawShip(ctx, ship, camera.zoom, time);
-
-  // Draw floating resource popups
-  drawPopups(ctx, survey, camera.zoom);
-
-  ctx.restore();
-
-  // Draw subtle off-screen edge indicator for the selected target or beacon
-  drawOffscreenIndicator(ctx, width, height, camera, selectedTarget || world.beacon);
-
-  // Draw compact circular tactical star-chart minimap in bottom-right of canvas
-  drawMinimap(ctx, width, height, world, ship, selectedTarget);
-
-  ctx.restore();
-}
-
-/** Deep-space indigo gradient, procedural nebulae, and 3-layer parallax starfield. */
-function drawBackdrop(ctx, width, height, world, camera, time) {
-  const bg = ctx.createRadialGradient(
-    width * 0.44,
-    height * 0.42,
-    40,
-    width * 0.5,
-    height * 0.5,
-    Math.max(width, height) * 0.85
-  );
-  bg.addColorStop(0, '#0c1c36');
-  bg.addColorStop(0.55, '#071122');
-  bg.addColorStop(1, '#030710');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, width, height);
-
-  // Parallax nebula clouds
-  ctx.save();
-  ctx.translate(width * 0.5, height * 0.5);
-  for (const neb of world.nebulae) {
-    const sx = (neb.x - camera.x * 0.42) * camera.zoom;
-    const sy = (neb.y - camera.y * 0.42) * camera.zoom;
-    const sr = neb.radius * Math.max(0.45, camera.zoom * 0.85);
-    if (sx + sr < -width * 0.6 || sx - sr > width * 0.6 || sy + sr < -height * 0.6 || sy - sr > height * 0.6) {
-      continue;
+    const gSp=Math.max(w,h)*2.4;
+    for(const g of world?.galaxies||[]){
+      const p=g.parallax||.16,gx=w*.5+wrap((g.x||0)-cx*p,gSp),gy=h*.5+wrap((g.y||0)-cy*p,gSp),gr=g.radius||86;
+      if(gx+gr<-20||gx-gr>w+20||gy+gr<-20||gy-gr>h+20)continue;
+      at(c,gx,gy,()=>{
+        c.rotate(g.rotation||.4);c.scale(1,g.tilt||.44);
+        c.globalAlpha=.34;dc(c,0,0,gr*1.1,rg(c,0,0,0,0,0,gr*1.1,[[0,g.coreColor||'#fff0cdb8'],[.24,g.armColor||'#80b2ff44'],[.65,'#4860b814'],[1,'#0000']]));
+        for(let arm=0;arm<2;arm++)for(let k=1;k<=18;k++){
+          const u=k/18,a=arm*Math.PI+u*5.4,d=u*gr*.92,px=C(a)*d,py=S(a)*d,pr=gr*(.24-u*.13);
+          c.globalAlpha=(1-u)*.14;dc(c,px,py,pr,rg(c,px,py,0,px,py,pr,[[0,g.armColor||'#9cccff'],[1,'#0000']]));
+          if(k%2===0){c.globalAlpha=(1-u)*.42;dc(c,px+S(k*3)*3,py+C(k*5)*3,1.2+(1-u)*1.2,'#eef6ff');}
+        }
+      });
     }
-    const g = ctx.createRadialGradient(sx, sy, sr * 0.08, sx, sy, sr);
-    g.addColorStop(0, neb.colors[0]);
-    g.addColorStop(1, neb.colors[1]);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Seamless infinite-tiled multi-layer twinkling starfield
-  const spanW = width + 80;
-  const spanH = height + 80;
-  for (const s of world.stars) {
-    const rawX = (s.x - camera.x * s.parallax * 0.55);
-    const rawY = (s.y - camera.y * s.parallax * 0.55);
-    const sx = ((((rawX % spanW) + spanW) % spanW) - spanW * 0.5);
-    const sy = ((((rawY % spanH) + spanH) % spanH) - spanH * 0.5);
-    const twinkle = 0.65 + 0.35 * Math.sin(time * s.twinkleSpeed + s.twinkleOffset);
-    ctx.globalAlpha = s.alpha * twinkle;
-    ctx.fillStyle = s.color;
-    ctx.beginPath();
-    ctx.arc(sx, sy, s.size * (0.72 + s.parallax * 0.32), 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  ctx.restore();
+  });
+  const sSp=Math.max(w,h)*1.65;
+  (world?.stars||[]).forEach((s,i)=>{
+    const p=s.parallax||(s.layer===2?.85:s.layer===1?.48:.2),sx=w*.5+wrap((s.x||0)-cx*p,sSp),sy=h*.5+wrap((s.y||0)-cy*p,sSp);
+    if(sx<-12||sx>w+12||sy<-12||sy>h+12)return;
+    const al=Math.min(1,(s.alpha||.72)*(.62+.38*S(t*(s.twinkleSpeed||1.6)+(s.twinkleOffset||i)))),sz=s.size||1.2;
+    c.globalAlpha=al;dc(c,sx,sy,sz,s.color||'#e4f2ff');
+    if(s.crossFlare||sz>=2.2){c.globalAlpha=al*.58;const fl=sz*4.4;ln(c,sx-fl,sy,sx+fl,sy,s.color||'#d8f4ff',.9);ln(c,sx,sy-fl,sx,sy+fl,s.color||'#d8f4ff',.9);}
+  });
+  c.globalAlpha=1;
 }
 
-/** Astronomical polar chart grid and faint orbital tracks. */
-function drawStarChartGrid(ctx, world, selectedTarget, zoom) {
-  const invZ = 1 / Math.max(0.25, zoom);
-
-  // Polar coordinate sector spokes
-  ctx.save();
-  ctx.strokeStyle = 'rgba(104, 178, 224, 0.075)';
-  ctx.lineWidth = Math.max(1, 0.9 * invZ);
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * 260, Math.sin(a) * 260);
-    ctx.lineTo(Math.cos(a) * WORLD_RADIUS, Math.sin(a) * WORLD_RADIUS);
-    ctx.stroke();
+export function renderSurveyShip(c,ship,t,sm=1){
+  if(!ship)return;
+  const x=ship.x||0,y=ship.y||0,bk=Math.max(-1,Math.min(1,ship.bankAngle||0)),pow=ship.thrustPower??(ship.thrusting?1:.18),tr=ship.trail;
+  if(Array.isArray(tr)&&tr.length>=2){
+    const hf=Math.hypot(tr[0].x-x,tr[0].y-y)<=Math.hypot(tr[tr.length-1].x-x,tr[tr.length-1].y-y),n=tr.length;
+    lite(c,()=>{c.lineCap='round';for(let i=0;i<n-1;i++){const a=hf?tr[i]:tr[n-1-i],b=hf?tr[i+1]:tr[n-2-i],f=Math.max(0,1-i/(n-1));ln(c,a.x,a.y,b.x,b.y,`rgba(68,226,255,${f*.34})`,(10.5*f+1.5)*sm);ln(c,a.x,a.y,b.x,b.y,i<4?`rgba(255,224,138,${f*.62})`:`rgba(176,250,255,${f*.56})`,(4.2*f+.8)*sm);}});
   }
-
-  // Range circles
-  const rings = [800, 1600, 2400, 3200, WORLD_RADIUS];
-  ctx.setLineDash([8 * invZ, 10 * invZ]);
-  for (const r of rings) {
-    ctx.strokeStyle = r === WORLD_RADIUS ? 'rgba(246, 194, 91, 0.16)' : 'rgba(104, 178, 224, 0.095)';
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-
-  // Individual body orbital ellipses
-  for (const body of world.bodies) {
-    const isSel = selectedTarget && selectedTarget.id === body.id;
-    ctx.strokeStyle = isSel
-      ? 'rgba(95, 245, 224, 0.28)'
-      : body.scanned
-        ? 'rgba(95, 245, 224, 0.11)'
-        : 'rgba(148, 196, 232, 0.08)';
-    ctx.lineWidth = isSel ? 1.8 * invZ : 1.0 * invZ;
-    ctx.beginPath();
-    ctx.arc(0, 0, body.orbitDist, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
-/** Central Dawn Star with layered corona and solar scoop indicator. */
-function drawStar(ctx, star, zoom, time) {
-  const invZ = 1 / Math.max(0.32, zoom);
-  ctx.save();
-  // Solar scoop safe harvest zone ring
-  ctx.strokeStyle = 'rgba(255, 206, 104, 0.16)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([10, 10]);
-  ctx.beginPath();
-  ctx.arc(star.x, star.y, star.scoopRadius, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Outer radiant corona
-  const pulse = 1 + 0.04 * Math.sin(time * 2.1);
-  const corona = ctx.createRadialGradient(
-    star.x,
-    star.y,
-    star.radius * 0.55,
-    star.x,
-    star.y,
-    star.coronaRadius * 1.45 * pulse
-  );
-  corona.addColorStop(0, 'rgba(255, 243, 196, 0.92)');
-  corona.addColorStop(0.32, 'rgba(255, 184, 72, 0.45)');
-  corona.addColorStop(0.68, 'rgba(235, 114, 38, 0.12)');
-  corona.addColorStop(1, 'rgba(235, 114, 38, 0)');
-  ctx.fillStyle = corona;
-  ctx.beginPath();
-  ctx.arc(star.x, star.y, star.coronaRadius * 1.45 * pulse, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Solar core sphere
-  const core = ctx.createRadialGradient(
-    star.x - star.radius * 0.22,
-    star.y - star.radius * 0.22,
-    10,
-    star.x,
-    star.y,
-    star.radius
-  );
-  core.addColorStop(0, '#fffdf0');
-  core.addColorStop(0.55, '#ffd778');
-  core.addColorStop(1, '#e87e28');
-  ctx.fillStyle = core;
-  ctx.beginPath();
-  ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Label
-  drawWorldPill(ctx, star.x, star.y + star.radius + 26 * invZ, '晨曦主星 · 采氢区', '#ffd778', invZ);
-  ctx.restore();
-}
-
-/** Dashed glowing route line from ship to selected target with distance & fuel badge. */
-function drawNavigationVector(ctx, ship, target, zoom, time) {
-  const dx = target.x - ship.x;
-  const dy = target.y - ship.y;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 28) return;
-
-  const invZ = 1 / Math.max(0.32, zoom);
-  ctx.save();
-
-  // Soft outer glow
-  ctx.strokeStyle = 'rgba(95, 245, 224, 0.18)';
-  ctx.lineWidth = 6 * invZ;
-  ctx.beginPath();
-  ctx.moveTo(ship.x, ship.y);
-  ctx.lineTo(target.x, target.y);
-  ctx.stroke();
-
-  // Animated dashed core vector
-  ctx.strokeStyle = '#6cf7e5';
-  ctx.lineWidth = 2.1 * invZ;
-  ctx.setLineDash([12 * invZ, 9 * invZ]);
-  ctx.lineDashOffset = -time * 38 * invZ;
-  ctx.beginPath();
-  ctx.moveTo(ship.x, ship.y);
-  ctx.lineTo(target.x, target.y);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Directional chevron & telemetry badge placed cleanly along visible segment
-  const nx = dx / dist;
-  const ny = dy / dist;
-  const angle = Math.atan2(ny, nx);
-  const anchorDist = Math.min(dist * 0.48, 220 * invZ);
-  const midX = ship.x + nx * anchorDist;
-  const midY = ship.y + ny * anchorDist;
-
-  ctx.save();
-  ctx.translate(midX, midY);
-  ctx.rotate(angle);
-  ctx.fillStyle = '#f6c25b';
-  const sz = 7.5 * invZ;
-  ctx.beginPath();
-  ctx.moveTo(sz, 0);
-  ctx.lineTo(-sz * 0.75, -sz * 0.65);
-  ctx.lineTo(-sz * 0.35, 0);
-  ctx.lineTo(-sz * 0.75, sz * 0.65);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  // Only show mid-line pill when route is long enough so close-up scans & beacon approaches stay uncluttered
-  if (dist > 340) {
-    const fuelEst = estimateFuelTo(ship, target);
-    const label = `航向 ${target.name} · ${Math.round(dist)} AU · 约耗油 ${fuelEst}%`;
-    const offsetX = -ny * 22 * invZ;
-    const offsetY = nx * 22 * invZ;
-    drawWorldPill(ctx, midX + offsetX, midY + offsetY, label, '#78f9ea', invZ);
-  }
-
-  ctx.restore();
-}
-
-/** Render one of the 8 distinct celestial bodies with bespoke surface art and rings. */
-function drawBody(ctx, body, ship, selectedTarget, hoveredObject, zoom, time) {
-  const invZ = 1 / Math.max(0.32, zoom);
-  const isSelected = selectedTarget && selectedTarget.id === body.id;
-  const isHovered = hoveredObject && hoveredObject.id === body.id;
-  const distToShip = Math.hypot(ship.x - body.x, ship.y - body.y);
-  const inScanRange = distToShip <= body.scanRadius * ship.bonuses.scanRangeMult;
-
-  ctx.save();
-  ctx.translate(body.x, body.y);
-
-  // Subtle scan-range indicator ring when nearby or selected
-  if (inScanRange || isSelected || isHovered) {
-    ctx.strokeStyle = body.scanned
-      ? 'rgba(95, 245, 224, 0.24)'
-      : inScanRange
-        ? 'rgba(95, 245, 224, 0.42)'
-        : 'rgba(246, 194, 91, 0.26)';
-    ctx.lineWidth = 1.5 * invZ;
-    ctx.setLineDash([6 * invZ, 6 * invZ]);
-    ctx.beginPath();
-    ctx.arc(0, 0, body.scanRadius * ship.bonuses.scanRangeMult, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  // Atmospheric glow halo
-  const haloR = body.radius * (body.kind === 'pulsar' ? 2.6 : 1.75);
-  const halo = ctx.createRadialGradient(0, 0, body.radius * 0.6, 0, 0, haloR);
-  halo.addColorStop(0, body.glowColor);
-  halo.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(0, 0, haloR, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Back half of planetary rings (for ringed gas giant)
-  if (body.hasRings) {
-    drawPlanetaryRings(ctx, body.radius, body.ringTilt, 'back');
-  }
-
-  // Draw specific body type
-  if (body.kind === 'asteroid_belt') {
-    drawAsteroidBelt(ctx, body, time);
-  } else if (body.kind === 'station') {
-    drawSurveyStation(ctx, body, time);
-  } else if (body.kind === 'pulsar') {
-    drawPulsar(ctx, body, time);
-  } else {
-    drawPlanetSphere(ctx, body);
-  }
-
-  // Front half of planetary rings
-  if (body.hasRings) {
-    drawPlanetaryRings(ctx, body.radius, body.ringTilt, 'front');
-  }
-
-  // Orbiting moon
-  if (body.hasMoon) {
-    const ma = body.moonAngle + time * 0.22;
-    const mx = Math.cos(ma) * body.moonDist;
-    const my = Math.sin(ma) * body.moonDist * 0.72;
-    ctx.strokeStyle = 'rgba(180, 220, 240, 0.14)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, body.moonDist, body.moonDist * 0.72, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = '#c8dce8';
-    ctx.beginPath();
-    ctx.arc(mx, my, 5.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Selection / hover corner reticle
-  if (isSelected || isHovered) {
-    drawTargetBrackets(ctx, body.radius + 14 * invZ, isSelected ? '#5ff5e0' : '#f6c25b', invZ, time);
-  }
-
-  // World label beneath celestial body
-  const statusTag = body.scanned ? '✓ ' : '';
-  const oreTag = body.oreLeft > 0 ? '' : ' · 采罄';
-  const label = `${statusTag}${body.name} · ${body.subtitle}${oreTag}`;
-  const labelColor = body.scanned ? '#6ef7e4' : isSelected ? '#ffd670' : '#dceeff';
-  drawWorldPill(ctx, 0, body.radius + (body.hasRings ? 30 : 22) * invZ, label, labelColor, invZ);
-
-  ctx.restore();
-}
-
-/** Paint a rich shaded vector planet sphere with type-specific continents, bands, or lava cracks. */
-function drawPlanetSphere(ctx, body) {
-  const r = body.radius;
-  ctx.save();
-
-  // Clip interior of planet disc
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, Math.PI * 2);
-  ctx.clip();
-
-  // Base lit sphere gradient (luminous jewel-like contrast)
-  const grad = ctx.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.08, 0, 0, r * 1.25);
-  grad.addColorStop(0, body.primaryColor);
-  grad.addColorStop(0.68, body.secondaryColor);
-  grad.addColorStop(1, '#0e1d36');
-  ctx.fillStyle = grad;
-  ctx.fillRect(-r, -r, r * 2, r * 2);
-
-  if (body.kind === 'ringed_giant') {
-    // Rich horizontal gas bands + storm oval
-    const bands = [
-      { y: -0.58, h: 0.16, c: 'rgba(235, 196, 134, 0.38)' },
-      { y: -0.26, h: 0.22, c: 'rgba(110, 232, 224, 0.34)' },
-      { y: 0.08, h: 0.18, c: 'rgba(240, 168, 92, 0.42)' },
-      { y: 0.38, h: 0.2, c: 'rgba(42, 126, 146, 0.45)' },
-    ];
-    for (const b of bands) {
-      ctx.fillStyle = b.c;
-      ctx.fillRect(-r, b.y * r, r * 2, b.h * r);
-    }
-    // Storm vortex eye
-    ctx.fillStyle = 'rgba(255, 208, 132, 0.65)';
-    ctx.beginPath();
-    ctx.ellipse(r * 0.22, r * 0.16, r * 0.22, r * 0.11, -0.1, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (body.kind === 'frost') {
-    // Polar ice cap + glowing liquid methane lake arcs
-    ctx.fillStyle = 'rgba(230, 252, 255, 0.72)';
-    ctx.beginPath();
-    ctx.ellipse(0, -r * 0.8, r * 0.72, r * 0.28, 0, 0, Math.PI * 2);
-    ctx.fill();
-    for (const f of body.features) {
-      ctx.fillStyle = 'rgba(40, 178, 215, 0.58)';
-      ctx.beginPath();
-      ctx.ellipse(
-        Math.cos(f.a) * f.r * r,
-        Math.sin(f.a) * f.r * r,
-        f.size * r * 1.15,
-        f.size * r * 0.46,
-        f.tilt,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-    }
-  } else if (body.kind === 'desert') {
-    // Terracotta dust bands and canyon scars
-    for (const f of body.features) {
-      ctx.fillStyle = 'rgba(92, 30, 16, 0.42)';
-      ctx.beginPath();
-      ctx.ellipse(
-        Math.cos(f.a) * f.r * r,
-        Math.sin(f.a) * f.r * r,
-        f.size * r * 1.25,
-        f.size * r * 0.34,
-        f.tilt,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-    }
-  } else if (body.kind === 'ocean') {
-    // Bioluminescent archipelagos + swirling white clouds
-    for (const f of body.features) {
-      ctx.fillStyle = 'rgba(92, 252, 224, 0.62)';
-      ctx.beginPath();
-      ctx.ellipse(
-        Math.cos(f.a) * f.r * r,
-        Math.sin(f.a) * f.r * r,
-        f.size * r * 0.75,
-        f.size * r * 0.42,
-        f.tilt,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-    }
-    ctx.strokeStyle = 'rgba(225, 248, 255, 0.45)';
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.arc(-r * 0.15, -r * 0.1, r * 0.62, 0.2, 2.0);
-    ctx.stroke();
-  } else if (body.kind === 'lava') {
-    // Glowing molten magma rifts across dark crust
-    ctx.strokeStyle = '#ff9838';
-    ctx.lineWidth = 3.2;
-    ctx.shadowColor = '#ff5e1a';
-    ctx.shadowBlur = 8;
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.4;
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * r * 0.12, Math.sin(a) * r * 0.12);
-      ctx.quadraticCurveTo(
-        Math.cos(a + 0.35) * r * 0.52,
-        Math.sin(a + 0.35) * r * 0.52,
-        Math.cos(a - 0.15) * r * 0.88,
-        Math.sin(a - 0.15) * r * 0.88
-      );
-      ctx.stroke();
-    }
-    ctx.shadowBlur = 0;
-  }
-
-  // Night-side terminator crescent shadow (subtle enough to keep surface bands vivid)
-  const shadow = ctx.createRadialGradient(-r * 0.42, -r * 0.42, r * 0.55, r * 0.22, r * 0.22, r * 1.18);
-  shadow.addColorStop(0, 'rgba(0,0,0,0)');
-  shadow.addColorStop(0.72, 'rgba(4,12,26,0.16)');
-  shadow.addColorStop(1, 'rgba(3,8,18,0.46)');
-  ctx.fillStyle = shadow;
-  ctx.fillRect(-r, -r, r * 2, r * 2);
-
-  ctx.restore();
-
-  // Crisp bright sunlit atmospheric rim arc
-  ctx.strokeStyle = 'rgba(220, 248, 255, 0.48)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(0, 0, r, Math.PI * 0.85, Math.PI * 1.72);
-  ctx.stroke();
-}
-
-/** Multi-band translucent planetary rings split into back/front halves for true depth. */
-function drawPlanetaryRings(ctx, radius, tilt, half) {
-  ctx.save();
-  ctx.rotate(tilt);
-  const start = half === 'back' ? Math.PI : 0;
-  const end = half === 'back' ? Math.PI * 2 : Math.PI;
-
-  const layers = [
-    { rx: radius * 2.18, ry: radius * 0.58, w: 7, c: 'rgba(104, 224, 218, 0.34)' },
-    { rx: radius * 1.88, ry: radius * 0.5, w: 11, c: 'rgba(244, 198, 128, 0.44)' },
-    { rx: radius * 1.54, ry: radius * 0.41, w: 6, c: 'rgba(130, 238, 232, 0.38)' },
-  ];
-  for (const l of layers) {
-    ctx.strokeStyle = l.c;
-    ctx.lineWidth = l.w;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, l.rx, l.ry, 0, start, end);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
-/** Clustered crystalline asteroid field. */
-function drawAsteroidBelt(ctx, body, time) {
-  ctx.save();
-  ctx.strokeStyle = 'rgba(232, 186, 112, 0.16)';
-  ctx.lineWidth = 14;
-  ctx.beginPath();
-  ctx.arc(0, 0, body.radius * 0.66, 0, Math.PI * 2);
-  ctx.stroke();
-
-  for (const rock of body.rocks) {
-    ctx.save();
-    ctx.translate(rock.dx, rock.dy);
-    ctx.rotate(rock.rot + time * rock.rotSpeed);
-    ctx.fillStyle = rock.hasCrystal ? '#8b7359' : '#655a54';
-    ctx.strokeStyle = rock.hasCrystal ? '#f6c25b' : '#9f948c';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    rock.verts.forEach((v, idx) => {
-      if (idx === 0) ctx.moveTo(v.x, v.y);
-      else ctx.lineTo(v.x, v.y);
+  at(c,x,y,()=>{
+    c.rotate(ship.angle||0);c.scale(sm,sm);
+    const up=1-bk*.24,lo=1+bk*.24,sp=bk*2.1,fl=(10+pow*28)*(.92+.08*S(t*26));
+    lite(c,()=>{
+      for(const ny of[-6.5*up,6.5*lo]){
+        pl(c,[[-14,ny-3.6],[-15-fl,ny],[-14,ny+3.6]],lg(c,-15,ny,-15-fl,ny,[[0,'#fff6c8f2'],[.32,'#5ceeffd6'],[.7,'#ffa8386b'],[1,'#4098ff00']]));
+        if(pow>.3){pl(c,[[-14,ny-1.6],[-15-fl*.56,ny],[-14,ny+1.6]],'#fff');c.fillStyle='#fff5c8e6';c.beginPath();c.ellipse(-15-fl*.34,ny,2.6,1.3,0,0,TAU);c.fill();}
+      }
+      if(ship.braking){ln(c,10,-7*up,18,-14*up,'#ccf6ffe0',2.4);ln(c,10,7*lo,18,14*lo,'#ccf6ffe0',2.4);}
     });
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    const wg=lg(c,-14,-22,14,22,[[0,'#c8dceb'],[.5,'#6a87a4'],[1,'#31465e']]);
+    for(const[sd,m]of[[-1,up],[1,lo]])pl(c,[[7,sd*4.5*m],[-7,sd*21.5*m],[-14,sd*18.5*m],[-11,sd*5*m]],wg,'#9ddaf2',1.1);
+    ln(c,-2,-11*up,-9,-17*up,'#5cf2ec',1.5);ln(c,-2,11*lo,-9,17*lo,'#5cf2ec',1.5);
+    c.fillStyle='#3c536d';c.strokeStyle='#8ec2de';c.lineWidth=.9;
+    c.fillRect(-15.5,-9.2*up,9,4.2);c.strokeRect(-15.5,-9.2*up,9,4.2);c.fillRect(-15.5,5*lo,9,4.2);c.strokeRect(-15.5,5*lo,9,4.2);
+    pl(c,[[23.5,sp*.2],[9,-6.6*up+sp*.3],[-11,-5.8*up+sp*.2],[-15,sp*.2],[-11,5.8*lo+sp*.2],[9,6.6*lo+sp*.3]],lg(c,-14,-8,22,8,[[0,'#4f6b88'],[.42,'#d8ebf8'],[.78,'#f4fbff'],[1,'#9fd4eb']]),'#d4f2ff',1.15);
+    ln(c,-11,sp*.25,19,sp*.25,'#203e5c8c',.9);
+    dc(c,-5.5,sp*.45,3.6,'#143e56d9','#6cf8ee',1.3);dc(c,-5.5,sp*.45,1.3,'#c8ffff');
+    c.fillStyle=rg(c,8.5,-1.2+sp*.5,.8,7.2,sp*.5,6.4,[[0,'#e6ffff'],[.4,'#44e6f5'],[.85,'#126b94'],[1,'#082c46']]);
+    c.beginPath();c.ellipse(7.2,sp*.45,6.8,3.4,0,0,TAU);c.fill();c.strokeStyle='#a8fbff';c.lineWidth=.9;c.stroke();
+    c.strokeStyle='#ffffffd9';c.lineWidth=1.1;c.beginPath();c.arc(8.2,sp*.45-.8,3.2,-2.5,-.8);c.stroke();
+    const st=.65+.35*S(t*6.5);dc(c,-10.5,-20.2*up,2,`rgba(104,252,245,${st})`);dc(c,-10.5,20.2*lo,2,`rgba(255,198,86,${st})`);
+  });
+}
 
-    if (rock.hasCrystal) {
-      ctx.fillStyle = '#ffd670';
-      ctx.beginPath();
-      ctx.arc(1, -1, 2.4, 0, Math.PI * 2);
-      ctx.fill();
+export function renderHazardZones(c,hazards,t,zoom=1){
+  if(!Array.isArray(hazards))return;
+  const inv=Math.max(.72,Math.min(1.5,1/Math.max(.55,zoom)));
+  for(const h of hazards){
+    if(!h)continue;
+    const r=h.radius||220;
+    at(c,h.x,h.y,()=>{
+      if(h.kind==='solar_flare'){
+        const it=h.flareIntensity??.72;
+        dc(c,0,0,r,rg(c,0,0,r*.1,0,0,r,[[0,`rgba(255,128,42,${.34*it})`],[.58,`rgba(232,62,28,${.22*it})`],[1,'#b41c100a']]));
+        lite(c,()=>{for(let k=0;k<5;k++){const a0=k*1.28+t*.22+(h.phase||0);c.strokeStyle=k&1?`rgba(255,86,38,${.46*it})`:`rgba(255,178,66,${.58*it})`;c.lineWidth=(3.4-(k&1))*inv;c.beginPath();c.arc(0,0,r*(.42+(k%3)*.19),a0,a0+1.15);c.stroke();}});
+        c.setLineDash([12*inv,8*inv]);dc(c,0,0,r,null,`rgba(255,108,62,${.65+it*.25})`,2.1*inv);c.setLineDash([]);
+      }else if(h.kind==='asteroid_field'){
+        dc(c,0,0,r,rg(c,0,0,r*.15,0,0,r,[[0,'#c47e442e'],[.7,'#884a2a1f'],[1,'#0000']]));
+        for(const rk of h.rocks||[]){const sz=rk.size||10;at(c,rk.dx,rk.dy,()=>{c.rotate((rk.rot||0)+t*(rk.rotSpeed||.22));const pts=rk.verts?.length>=3?rk.verts.map((v)=>[v.x,v.y]):Array.from({length:6},(_,v)=>{const va=(v/6)*TAU,vr=sz*(v&1?.74:1);return[C(va)*vr,S(va)*vr];});pl(c,pts,'#5c4b44','#e2b2828f',1.1);if(rk.hasCrystal)ln(c,-sz*.3,0,sz*.28,-sz*.25,'#ffcb62',1.6);});}
+        c.setLineDash([9*inv,8*inv]);dc(c,0,0,r,null,'#ffa854b8',2*inv);c.setLineDash([]);
+      }else if(h.kind==='gravity_well'){
+        dc(c,0,0,r,rg(c,0,0,r*.06,0,0,r,[[0,'#8862ff5c'],[.5,'#5460e02e'],[1,'#2a4ab805']]));
+        for(let k=0;k<3;k++){const ph=1-((t*.38+k*.33)%1);dc(c,0,0,r*(.18+ph*.8),null,`rgba(154,134,255,${(1-ph)*.65+.14})`,1.8*inv);}
+        for(let i=0;i<6;i++){c.save();c.rotate((i/6)*TAU+t*.35);pl(c,[[r*.62+10,-7],[r*.62,0],[r*.62+10,7]],null,'#88e4ffa6',1.8*inv,false);c.restore();}
+        c.setLineDash([10*inv,9*inv]);dc(c,0,0,r,null,'#9c84ffb8',2*inv);c.setLineDash([]);
+      }
+      c.save();c.scale(inv,inv);c.font=`700 12px ${FONT}`;
+      tagBox(c,0,-r/inv-15,`⚠ ${h.warningText||h.name||'危险航区'}`,'#100a16d6',h.kind==='gravity_well'?'#a690ff':h.kind==='asteroid_field'?'#ffb45c':'#ff744c',h.kind==='gravity_well'?'#dfd6ff':'#ffd8b0',24,20);
+      c.restore();
+    });
+  }
+}
+
+export function renderAnomalies(c,anomalies,t,zoom=1){
+  if(!Array.isArray(anomalies))return;
+  const inv=Math.max(.75,Math.min(1.45,1/Math.max(.55,zoom)));
+  anomalies.forEach((a,i)=>{
+    if(!a)return;
+    const hr=Boolean(a.highRisk),res=Boolean(a.resolved),sz=res?9:13;
+    at(c,a.x,a.y,()=>{
+      if(!res){
+        for(let p=0;p<2;p++){const u=(t*.68+p*.5+(a.pulsePhase||i*.7))%1;dc(c,0,0,16+u*(hr?52:38),null,hr?`rgba(255,146,66,${(1-u)*.78})`:`rgba(98,248,236,${(1-u)*.72})`,1.8*inv);}
+        dc(c,0,0,34,rg(c,0,0,2,0,0,34,[[0,hr?'#ffbc5c8f':'#6cfaf07a'],[1,'#0000']]));
+      }
+      c.save();c.rotate(t*(res?.15:.9)+i);pl(c,[[0,-sz],[sz,0],[0,sz],[-sz,0]],res?'#2a4054b3':'#0c1a2ce0',res?'#64859e':hr?'#ff9f43':'#64f5e8',2);dc(c,0,0,res?2.5:4,res?'#80a2ba':'#fff');c.restore();
+      if(!res){c.save();c.scale(inv,inv);c.font=`700 11.5px ${FONT}`;tagBox(c,0,33,hr?`◆ ${a.name} · 高危`:`◆ ${a.name}`,'#0a1222db',hr?'#ff723ad9':'#5cf5e8d1',hr?'#ffe0b4':'#d8fffa',22,18);c.restore();}
+    });
+  });
+}
+
+function drawWorldEffects(c,ship,sv,t){
+  if(!sv)return;
+  for(const w of sv.scanWaves||[]){c.save();c.globalAlpha=Math.max(0,Math.min(1,w.alpha??.6));dc(c,w.x,w.y,w.radius||20,null,w.color||'#64f8e6',2.4);c.restore();}
+  const sc=sv.activeScan;
+  if(sc?.target&&ship){
+    const tg=sc.target,dx=(tg.x||0)-ship.x,dy=(tg.y||0)-ship.y,d=Math.hypot(dx,dy)||1,px=-dy/d,py=dx/d,tr=(tg.radius||46)*.72,pr=Math.max(0,Math.min(1,sc.progress||0));
+    lite(c,()=>{
+      pl(c,[[ship.x+(dx/d)*14,ship.y+(dy/d)*14],[tg.x+px*tr,tg.y+py*tr],[tg.x-px*tr,tg.y-py*tr]],lg(c,ship.x,ship.y,tg.x,tg.y,[[0,'#80fff58c'],[.55,'#48eee03d'],[1,'#36d4dc14']]));
+      for(let k=0;k<3;k++){const f=(t*.9+k*.33)%1,hw=8+tr*f;ln(c,ship.x+dx*f-px*hw,ship.y+dy*f-py*hw,ship.x+dx*f+px*hw,ship.y+dy*f+py*hw,`rgba(124,255,242,${(1-f)*.75})`,1.8);}
+      const rr=(tg.radius||48)+18;dc(c,tg.x,tg.y,rr,null,'#5cf2e447',3.5);
+      c.strokeStyle='#68ffe8';c.lineWidth=3.8;c.beginPath();c.arc(tg.x,tg.y,rr,-Math.PI/2,-Math.PI/2+TAU*pr);c.stroke();
+    });
+  }
+  const bm=sv.activeBeam;
+  if(bm){
+    const fx=bm.fromX??ship?.x??0,fy=bm.fromY??ship?.y??0,tx=bm.toX??bm.target?.x??fx,ty=bm.toY??bm.target?.y??fy;
+    lite(c,()=>{ln(c,fx,fy,tx,ty,'#ffac3473',10);ln(c,fx,fy,tx,ty,bm.color||'#ffe596',2.8);dc(c,tx,ty,24,rg(c,tx,ty,2,tx,ty,24,[[0,'#fff'],[.45,'#ffcc52d9'],[1,'#ff761800']]));});
+  }
+}
+
+export function renderNavigationOverlay(c,st,w,h){
+  const{world,ship,camera:cam,survey:sv}=st||{};if(!world||!ship||!cam)return;
+  const z=cam.zoom||1,toS=(wx,wy)=>({x:(wx-cam.x)*z+w*.5+(cam.shakeX||0),y:(wy-cam.y)*z+h*.5+(cam.shakeY||0)});
+  const tg=st.selectedTarget,t=st.time??(st.elapsed||0);
+  if(tg?.x!=null){
+    const rt=st.routeInfo||computeRouteComparison(ship,tg,world.hazards||[]),pS=toS(ship.x,ship.y),pT=toS(tg.x,tg.y);
+    c.save();
+    if(rt?.hasDetour&&rt.detourWaypoint){
+      const pM=toS(rt.detourWaypoint.x,rt.detourWaypoint.y);
+      c.setLineDash([8,6]);ln(c,pS.x,pS.y,pT.x,pT.y,'#ff623ee0',2.4);
+      c.setLineDash([10,6]);c.strokeStyle='#4ef8ceeb';c.lineWidth=2.6;c.beginPath();c.moveTo(pS.x,pS.y);c.quadraticCurveTo(pM.x,pM.y,pT.x,pT.y);c.stroke();c.setLineDash([]);
+      const ax=.25*pS.x+.5*pM.x+.25*pT.x,ay=.25*pS.y+.5*pM.y+.25*pT.y;
+      pl(c,[[ax,ay-6],[ax+6,ay],[ax,ay+6],[ax-6,ay]],'#56f8d2');c.font=`700 11.5px ${FONT}`;
+      tagBox(c,(pS.x+pT.x)*.5,(pS.y+pT.y)*.5,rt.directLabel||`直穿危险区 · 耗油 ${rt.directFuel}%`,'#1e0a0ee0','#ff6b4a','#ffc8b4');
+      tagBox(c,ax,ay-20,rt.detourLabel||`安全绕行 · 耗油 ${rt.detourFuel}%`,'#08181ee0','#52f5cc','#ccfff0');
+    }else if(rt&&rt.dist>110){
+      c.setLineDash([7,7]);ln(c,pS.x,pS.y,pT.x,pT.y,'#5cecff94',1.8);c.setLineDash([]);
+      c.font=`600 11px ${FONT}`;tagBox(c,(pS.x+pT.x)*.5,(pS.y+pT.y)*.5,`${Math.round(rt.dist)} km · 耗油 ${rt.directFuel}%`,'#071222cc','#5cecff73','#c8f6ff',21,16);
     }
-    ctx.restore();
+    const br=Math.max(22,((tg.radius||46)+16)*z*(1+S(t*4)*.04)),arm=Math.max(9,Math.min(18,br*.28));
+    for(const[cx,cy]of[[-1,-1],[1,-1],[1,1],[-1,1]])pl(c,[[pT.x+cx*br-cx*arm,pT.y+cy*br],[pT.x+cx*br,pT.y+cy*br],[pT.x+cx*br,pT.y+cy*br-cy*arm]],null,tg.highRisk?'#ffad54':'#68f8eb',2,false);
+    c.restore();
   }
-  ctx.restore();
+  if(st.hoveredTarget&&st.hoveredTarget!==tg&&st.hoveredTarget.x!=null){const pH=toS(st.hoveredTarget.x,st.hoveredTarget.y);dc(c,pH.x,pH.y,Math.max(20,((st.hoveredTarget.radius||40)+12)*z),null,'#b4f0ff7a',1.5);}
+
+  const placed=[],done=sv?(sv.codexCount||0)>=(sv.codexTotal||CODEX_TOTAL):false;
+  c.save();c.font=`700 12px ${FONT}`;
+  for(const b of[...(world.star?[world.star]:[]),...(world.bodies||[]),...(world.beacon?[world.beacon]:[])]){
+    const p=toS(b.x||0,b.y||0),ly=p.y+((b.radius||52)+18)*z+12;
+    if(p.x<-80||p.x>w+80||ly<44||ly>h-32)continue;
+    let txt=b.name||'';if(b.scanned&&b.codex)txt+=' ✓';else if(b.kind==='beacon'&&done)txt=`★ ${txt} · 可跃迁`;
+    const bw=c.measureText(txt).width+18,bx=p.x-bw*.5,by=ly-11;
+    if(placed.some((o)=>!(bx+bw+4<o.x||bx>o.x+o.w+4||by+26<o.y||by>o.y+o.h+4)))continue;
+    placed.push({x:bx,y:by,w:bw,h:22});
+    const sel=tg?.id===b.id,rdy=b.kind==='beacon'&&done;
+    tagBox(c,p.x,ly,txt,rdy?'#2a1c08e0':'#071020d1',rdy?'#ffd978':sel?'#68f8eb':b.scanned?'#5ef5e085':'#88b2d65c',rdy?'#ffeaa0':b.scanned?'#98fff0':'#e6f4ff',22,18);
+  }
+  c.restore();
+  if(sv?.activeScan?.target){const t2=sv.activeScan.target,pt=toS(t2.x,t2.y);c.save();c.font=`700 12px ${FONT}`;tagBox(c,pt.x,pt.y-((t2.radius||50)+26)*z-16,`深度扫描 ${t2.name} · ${Math.round(Math.max(0,Math.min(1,sv.activeScan.progress||0))*100)}%`,'#061622e0','#62f8e4','#c8fff6',24,20);c.restore();}
+  if(sv?.popups?.length){c.save();c.font=`700 13px ${FONT}`;c.textAlign='center';for(const pop of sv.popups){const p=toS(pop.x,pop.y);c.globalAlpha=Math.max(0,Math.min(1,(pop.life||.5)/(pop.maxLife||1)));c.fillStyle='#040a16d9';c.fillText(pop.text||'',p.x+1,p.y+1);c.fillStyle=pop.color||'#88fff0';c.fillText(pop.text||'',p.x,p.y);}c.restore();}
 }
 
-/** Derelict survey space station with rotating ring, solar wings, and docking beacon. */
-function drawSurveyStation(ctx, body, time) {
-  ctx.save();
-  // Solar wing trusses
-  ctx.rotate(-0.42);
-  ctx.fillStyle = '#1d4c70';
-  ctx.strokeStyle = '#6ec8e8';
-  ctx.lineWidth = 1.5;
-  ctx.fillRect(-58, -11, 34, 22);
-  ctx.strokeRect(-58, -11, 34, 22);
-  ctx.fillRect(24, -11, 34, 22);
-  ctx.strokeRect(24, -11, 34, 22);
-
-  // Panel grid lines
-  ctx.strokeStyle = 'rgba(130, 224, 255, 0.35)';
-  ctx.lineWidth = 1;
-  for (let x = -49; x <= -33; x += 8) {
-    ctx.beginPath();
-    ctx.moveTo(x, -11);
-    ctx.lineTo(x, 11);
-    ctx.stroke();
-  }
-  for (let x = 33; x <= 49; x += 8) {
-    ctx.beginPath();
-    ctx.moveTo(x, -11);
-    ctx.lineTo(x, 11);
-    ctx.stroke();
-  }
-
-  // Rotating habitat ring
-  ctx.rotate(time * 0.25);
-  ctx.strokeStyle = '#c4dce8';
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.arc(0, 0, 24, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Spokes
-  ctx.strokeStyle = '#7ea3b8';
-  ctx.lineWidth = 2.5;
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(a) * 24, Math.sin(a) * 24);
-    ctx.stroke();
-  }
-
-  // Central docking hub + pulsing amber light
-  ctx.fillStyle = '#20364c';
-  ctx.strokeStyle = '#f6c25b';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(0, 0, 10, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  const blink = 0.5 + 0.5 * Math.sin(time * 4.2);
-  ctx.fillStyle = `rgba(255, 198, 76, ${0.4 + 0.6 * blink})`;
-  ctx.beginPath();
-  ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+export function renderTacticalRadar(c,world,ship,sel,w,h,t){
+  if(!world||!ship)return;
+  const R=74,sc=(R-10)/(WORLD_RADIUS||3800);
+  at(c,w-R-20,h-R-20,()=>{
+    dc(c,0,0,R,rg(c,0,0,8,0,0,R,[[0,'#0c1c34e0'],[.85,'#060f1ee6'],[1,'#122a44f0']]),'#68e2f57a',1.6);
+    dc(c,0,0,R*.36,null,'#68d4ee29');dc(c,0,0,R*.68,null,'#68d4ee29');ln(c,-R+6,0,R-6,0,'#68d4ee29');ln(c,0,-R+6,0,R-6,'#68d4ee29');
+    for(const hz of world.hazards||[]){const gv=hz.kind==='gravity_well';dc(c,(hz.x||0)*sc,(hz.y||0)*sc,Math.max(4.5,(hz.radius||220)*sc),gv?'#9478ff3d':'#ff663a3d',gv?'#a48cff9e':'#ff76429e');}
+    dc(c,0,0,4.2,'#ffd972');
+    for(const b of world.bodies||[])dc(c,(b.x||0)*sc,(b.y||0)*sc,b.kind==='ringed_giant'?3.5:2.6,b.scanned?'#5ef5dc':'#7cb8e8');
+    for(const a of world.anomalies||[])if(!a.resolved)dc(c,(a.x||0)*sc,(a.y||0)*sc,2.2,a.highRisk?'#ffa448':'#7ef8ec');
+    if(world.beacon){const bx=(world.beacon.x||0)*sc,by=(world.beacon.y||0)*sc,p=3.2+S(t*4);pl(c,[[bx,by-p],[bx+p,by],[bx,by+p],[bx-p,by]],'#ffe07d');}
+    if(sel?.x!=null)dc(c,sel.x*sc,sel.y*sc,6.2,null,'#6cf8ea',1.4);
+    at(c,Math.max(-R+8,Math.min(R-8,(ship.x||0)*sc)),Math.max(-R+8,Math.min(R-8,(ship.y||0)*sc)),()=>{c.rotate(ship.angle||0);pl(c,[[5.5,0],[-4,-3.4],[-2,0],[-4,3.4]],'#fff');});
+    c.font=`600 10px ${FONT}`;c.fillStyle='#9ad6eec7';c.textAlign='center';c.fillText('星域雷达',0,R-8);
+  });
 }
 
-/** Rotating relativistic pulsar anomaly core. */
-function drawPulsar(ctx, body, time) {
-  ctx.save();
-  ctx.rotate(time * 0.9);
-
-  // Twin relativistic plasma jets
-  for (const dir of [-1, 1]) {
-    const jet = ctx.createLinearGradient(0, 0, dir * 105, 0);
-    jet.addColorStop(0, 'rgba(170, 250, 255, 0.85)');
-    jet.addColorStop(0.5, 'rgba(72, 165, 255, 0.35)');
-    jet.addColorStop(1, 'rgba(72, 165, 255, 0)');
-    ctx.fillStyle = jet;
-    ctx.beginPath();
-    ctx.moveTo(0, -4);
-    ctx.lineTo(dir * 105, -20);
-    ctx.lineTo(dir * 105, 20);
-    ctx.lineTo(0, 4);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  // Interference rings
-  ctx.strokeStyle = 'rgba(122, 247, 255, 0.45)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 38, 16, 0.5, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 38, 16, -0.5, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Core
-  ctx.fillStyle = '#e8ffff';
-  ctx.beginPath();
-  ctx.arc(0, 0, 15, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
-/** Monumental outer Homebound Beacon with four radiant pylons and harmonic waves. */
-function drawBeacon(ctx, beacon, ship, survey, selectedTarget, hoveredObject, zoom, time) {
-  const invZ = 1 / Math.max(0.32, zoom);
-  const isSelected = selectedTarget && selectedTarget.id === beacon.id;
-  const isHovered = hoveredObject && hoveredObject.id === beacon.id;
-
-  ctx.save();
-  ctx.translate(beacon.x, beacon.y);
-
-  // Pulsing concentric harmonic waves visible across the star chart
-  for (let i = 0; i < 3; i++) {
-    const phase = (time * 0.48 + i / 3) % 1;
-    const r = 46 + phase * 185;
-    ctx.strokeStyle = `rgba(95, 245, 224, ${(1 - phase) * 0.42})`;
-    ctx.lineWidth = 2.4 * invZ;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  // Outer radiant glow
-  const glow = ctx.createRadialGradient(0, 0, 10, 0, 0, 155);
-  glow.addColorStop(0, 'rgba(145, 255, 242, 0.72)');
-  glow.addColorStop(0.42, 'rgba(95, 245, 224, 0.24)');
-  glow.addColorStop(0.75, 'rgba(246, 194, 91, 0.12)');
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(0, 0, 155, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Octagonal jump-gate structure
-  ctx.save();
-  ctx.rotate(time * 0.18);
-  ctx.strokeStyle = '#6cf7e5';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const px = Math.cos(a) * 52;
-    const py = Math.sin(a) * 52;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-  ctx.stroke();
-
-  // Four golden anchor pylons
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
-    ctx.save();
-    ctx.rotate(a);
-    ctx.fillStyle = '#f6c25b';
-    ctx.beginPath();
-    ctx.moveTo(42, -5);
-    ctx.lineTo(74, -2);
-    ctx.lineTo(74, 2);
-    ctx.lineTo(42, 5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-  ctx.restore();
-
-  // Inner jump portal vortex
-  const vortex = ctx.createRadialGradient(0, 0, 4, 0, 0, 34);
-  vortex.addColorStop(0, '#ffffff');
-  vortex.addColorStop(0.45, '#5ff5e0');
-  vortex.addColorStop(1, 'rgba(24, 98, 128, 0.15)');
-  ctx.fillStyle = vortex;
-  ctx.beginPath();
-  ctx.arc(0, 0, 34, 0, Math.PI * 2);
-  ctx.fill();
-
-  if (isSelected || isHovered) {
-    drawTargetBrackets(ctx, 82, '#f6c25b', invZ, time);
-  }
-
-  const label = `✦ 归雁信标 · 终点灯塔 (${survey.codexCount}/8)`;
-  drawWorldPill(ctx, 0, 88 * invZ, label, '#ffd978', invZ);
-  ctx.restore();
-}
-
-/** Random anomaly signal marker (distress pod, ancient relic, or meteor shower). */
-function drawAnomaly(ctx, anomaly, selectedTarget, hoveredObject, zoom, time) {
-  const invZ = 1 / Math.max(0.35, zoom);
-  const isSelected = selectedTarget && selectedTarget.id === anomaly.id;
-  const isHovered = hoveredObject && hoveredObject.id === anomaly.id;
-
-  ctx.save();
-  ctx.translate(anomaly.x, anomaly.y);
-
-  // Pulsing signal ring
-  const pulse = (time * 0.8 + anomaly.pulsePhase) % 1;
-  ctx.strokeStyle = anomaly.primaryColor;
-  ctx.globalAlpha = (1 - pulse) * 0.65;
-  ctx.lineWidth = 2 * invZ;
-  ctx.beginPath();
-  ctx.arc(0, 0, 14 + pulse * 44, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-
-  // Orbiting meteors if meteor shower anomaly
-  if (anomaly.subkind === 'meteor') {
-    ctx.fillStyle = '#ff8b66';
-    for (const m of anomaly.meteors) {
-      const a = m.angle + time * m.speed;
-      ctx.beginPath();
-      ctx.arc(Math.cos(a) * m.dist, Math.sin(a) * m.dist, m.size, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // Diamond anomaly beacon icon
-  ctx.fillStyle = anomaly.primaryColor;
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 1.6 * invZ;
-  const s = 11 * Math.max(0.9, invZ * 0.72);
-  ctx.beginPath();
-  ctx.moveTo(0, -s);
-  ctx.lineTo(s, 0);
-  ctx.lineTo(0, s);
-  ctx.lineTo(-s, 0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  if (isSelected || isHovered) {
-    drawTargetBrackets(ctx, 28 * invZ, anomaly.primaryColor, invZ, time);
-  }
-
-  drawWorldPill(ctx, 0, 26 * invZ, `◈ ${anomaly.name}`, anomaly.primaryColor, invZ);
-  ctx.restore();
-}
-
-/** Active scan waves, scan progress reticle around target, and mining laser beam. */
-function drawSurveyEffects(ctx, ship, survey, time) {
-  // Expanding radial scanner waves
-  for (const w of survey.scanWaves) {
-    ctx.save();
-    ctx.strokeStyle = w.color;
-    ctx.globalAlpha = Math.max(0, w.life * 0.82);
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.arc(w.x, w.y, w.radius, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.globalAlpha = Math.max(0, w.life * 0.14);
-    ctx.fillStyle = w.color;
-    ctx.beginPath();
-    ctx.arc(w.x, w.y, w.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Active target scan beam & circular progress ring
-  if (survey.activeScan) {
-    const { target, progress } = survey.activeScan;
-    ctx.save();
-    // Cone scan beam from ship toward target
-    const angle = Math.atan2(target.y - ship.y, target.x - ship.x);
-    const dist = Math.hypot(target.x - ship.x, target.y - ship.y);
-    const cone = ctx.createLinearGradient(ship.x, ship.y, target.x, target.y);
-    cone.addColorStop(0, 'rgba(95, 245, 224, 0.45)');
-    cone.addColorStop(1, 'rgba(95, 245, 224, 0.08)');
-    ctx.fillStyle = cone;
-    ctx.beginPath();
-    ctx.moveTo(ship.x, ship.y);
-    ctx.lineTo(
-      ship.x + Math.cos(angle - 0.16) * dist,
-      ship.y + Math.sin(angle - 0.16) * dist
-    );
-    ctx.lineTo(
-      ship.x + Math.cos(angle + 0.16) * dist,
-      ship.y + Math.sin(angle + 0.16) * dist
-    );
-    ctx.closePath();
-    ctx.fill();
-
-    // Progress arc around target
-    const r = target.radius + 26;
-    ctx.strokeStyle = 'rgba(95, 245, 224, 0.26)';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.arc(target.x, target.y, r, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#6cf7e5';
-    ctx.lineWidth = 5.5;
-    ctx.beginPath();
-    ctx.arc(target.x, target.y, r, -Math.PI * 0.5, -Math.PI * 0.5 + progress * Math.PI * 2);
-    ctx.stroke();
-
-    // Pulsing inner sonar ring
-    const innerR = target.radius + 8 + ((time * 42) % 36);
-    ctx.strokeStyle = 'rgba(246, 194, 91, 0.72)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(target.x, target.y, innerR, 0, Math.PI * 2);
-    ctx.stroke();
-
-    drawWorldPill(
-      ctx,
-      target.x,
-      target.y - target.radius - 42,
-      `深度扫描中 ${Math.round(progress * 100)}%`,
-      '#5ff5e0',
-      0.92
-    );
-    ctx.restore();
-  }
-
-  // Active mining tractor beam
-  if (survey.activeBeam) {
-    const { target, timer } = survey.activeBeam;
-    ctx.save();
-    ctx.strokeStyle = `rgba(255, 206, 92, ${Math.min(1, timer * 2)})`;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(ship.x, ship.y);
-    ctx.lineTo(target.x, target.y);
-    ctx.stroke();
-
-    // Flowing ore energy beads along beam
-    for (let i = 0; i < 5; i++) {
-      const t = (1 - ((time * 2.2 + i * 0.2) % 1));
-      const bx = target.x + (ship.x - target.x) * t;
-      const by = target.y + (ship.y - target.y) * t;
-      ctx.fillStyle = '#ffe594';
-      ctx.beginPath();
-      ctx.arc(bx, by, 3.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-}
-
-/** Iconic top-down survey vessel with plasma trail, sparks, and velocity drift indicator. */
-function drawShip(ctx, ship, zoom, time) {
-  const invZ = 1 / Math.max(0.5, zoom);
-  const scale = Math.max(1.0, Math.min(1.85, 0.92 * invZ));
-
-  ctx.save();
-
-  // Engine plasma ribbon trail
-  if (ship.trail.length > 2) {
-    for (let i = 1; i < ship.trail.length; i++) {
-      const a = ship.trail[i - 1];
-      const b = ship.trail[i];
-      const alpha = Math.max(0, b.life * 0.65);
-      ctx.strokeStyle = b.thrust > 0.2
-        ? `rgba(92, 242, 226, ${alpha})`
-        : `rgba(246, 194, 91, ${alpha * 0.55})`;
-      ctx.lineWidth = Math.max(1.5, 5.5 * b.life * scale * 0.65);
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-    }
-  }
-
-  // Exhaust sparks
-  for (const p of ship.sparks) {
-    ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-    ctx.fillStyle = p.color;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size * scale * 0.75, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  // Inertial velocity vector arrow (shows drift direction clearly)
-  const speed = Math.hypot(ship.vx, ship.vy);
-  if (speed > 18) {
-    const vxLen = Math.min(82, speed * 0.36) * scale * 0.75;
-    const va = Math.atan2(ship.vy, ship.vx);
-    ctx.strokeStyle = 'rgba(246, 194, 91, 0.55)';
-    ctx.lineWidth = 1.8 * scale * 0.7;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.moveTo(ship.x, ship.y);
-    ctx.lineTo(ship.x + Math.cos(va) * vxLen, ship.y + Math.sin(va) * vxLen);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  // Subtle presence halo around ship so it reads instantly even at wide map zoom
-  const halo = ctx.createRadialGradient(ship.x, ship.y, 4, ship.x, ship.y, 42 * scale);
-  halo.addColorStop(0, 'rgba(95, 245, 224, 0.28)');
-  halo.addColorStop(1, 'rgba(95, 245, 224, 0)');
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(ship.x, ship.y, 42 * scale, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Transform to ship local space
-  ctx.translate(ship.x, ship.y);
-  ctx.rotate(ship.angle);
-  ctx.scale(scale, scale);
-
-  // Twin engine exhaust plumes
-  if (ship.thrustPower > 0.05) {
-    const flicker = 0.85 + 0.3 * Math.sin(time * 48);
-    const flameLen = (15 + ship.thrustPower * 24) * flicker;
-    for (const ny of [-6.5, 6.5]) {
-      const fg = ctx.createLinearGradient(-13, ny, -13 - flameLen, ny);
-      fg.addColorStop(0, '#ffffff');
-      fg.addColorStop(0.35, '#5ff5e0');
-      fg.addColorStop(0.75, '#f6a844');
-      fg.addColorStop(1, 'rgba(246, 168, 68, 0)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.moveTo(-12, ny - 3.4);
-      ctx.lineTo(-13 - flameLen, ny);
-      ctx.lineTo(-12, ny + 3.4);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-
-  // Forward retro-brake puffs
-  if (ship.braking) {
-    ctx.fillStyle = 'rgba(255, 206, 118, 0.72)';
-    ctx.beginPath();
-    ctx.moveTo(14, -5);
-    ctx.lineTo(24, -8);
-    ctx.lineTo(15, -2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(14, 5);
-    ctx.lineTo(24, 8);
-    ctx.lineTo(15, 2);
-    ctx.fill();
-  }
-
-  // Main swept delta hull
-  ctx.fillStyle = '#e7f2fa';
-  ctx.strokeStyle = '#244b68';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(22, 0);        // sharp prow
-  ctx.lineTo(6, -8.5);
-  ctx.lineTo(-11, -15.5);   // left wingtip
-  ctx.lineTo(-15, -10.5);
-  ctx.lineTo(-11, -5.5);
-  ctx.lineTo(-13, 0);       // tail notch
-  ctx.lineTo(-11, 5.5);
-  ctx.lineTo(-15, 10.5);
-  ctx.lineTo(-11, 15.5);    // right wingtip
-  ctx.lineTo(6, 8.5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Wing amber accent stripes
-  ctx.fillStyle = '#f5b041';
-  ctx.beginPath();
-  ctx.moveTo(-2, -9.5);
-  ctx.lineTo(-10, -13.5);
-  ctx.lineTo(-11, -10.5);
-  ctx.lineTo(-3, -7);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(-2, 9.5);
-  ctx.lineTo(-10, 13.5);
-  ctx.lineTo(-11, 10.5);
-  ctx.lineTo(-3, 7);
-  ctx.closePath();
-  ctx.fill();
-
-  // Luminous teal cockpit canopy
-  ctx.fillStyle = '#4ef2e0';
-  ctx.strokeStyle = '#123e54';
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  ctx.ellipse(6.5, 0, 6.2, 3.2, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Dorsal scanner dish ring
-  ctx.strokeStyle = '#ffd166';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(-4.5, 0, 3.4, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.restore();
-}
-
-/** Draw floating world-space reward popups. */
-function drawPopups(ctx, survey, zoom) {
-  const invZ = 1 / Math.max(0.55, zoom);
-  ctx.save();
-  ctx.font = `700 ${Math.round(14 * invZ)}px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
-  ctx.textAlign = 'center';
-  for (const p of survey.popups) {
-    const alpha = Math.max(0, Math.min(1, p.life / (p.maxLife * 0.45)));
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = 'rgba(6, 14, 28, 0.85)';
-    const w = ctx.measureText(p.text).width + 18 * invZ;
-    const h = 24 * invZ;
-    roundRect(ctx, p.x - w * 0.5, p.y - h * 0.72, w, h, 6 * invZ);
-    ctx.fill();
-    ctx.strokeStyle = p.color;
-    ctx.lineWidth = 1.4 * invZ;
-    ctx.stroke();
-    ctx.fillStyle = p.color;
-    ctx.fillText(p.text, p.x, p.y);
-  }
-  ctx.globalAlpha = 1;
-  ctx.restore();
-}
-
-/** Draw rotating sci-fi targeting corner brackets around a selected body. */
-function drawTargetBrackets(ctx, radius, color, invZ, time) {
-  ctx.save();
-  ctx.rotate(time * 0.45);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.4 * invZ;
-  const span = 0.36;
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, a - span, a + span);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
-/** Draw a crisp dark pill label in world space so names stay readable at any zoom. */
-function drawWorldPill(ctx, x, y, text, color, invZ) {
-  const fontSize = Math.round(12.5 * Math.max(0.85, Math.min(1.9, invZ * 0.92)));
-  ctx.save();
-  ctx.font = `600 ${fontSize}px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const metrics = ctx.measureText(text);
-  const padX = 9 * Math.max(0.85, invZ * 0.85);
-  const h = fontSize + 8 * Math.max(0.85, invZ * 0.85);
-  const w = metrics.width + padX * 2;
-
-  ctx.fillStyle = 'rgba(6, 14, 28, 0.82)';
-  ctx.strokeStyle = 'rgba(116, 206, 236, 0.35)';
-  ctx.lineWidth = 1.1 * Math.max(0.85, invZ * 0.85);
-  roundRect(ctx, x - w * 0.5, y - h * 0.5, w, h, h * 0.45);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = color;
-  ctx.fillText(text, x, y + 0.5);
-  ctx.restore();
-}
-
-/** Draw screen-edge directional arrow when the active navigation target is offscreen. */
-function drawOffscreenIndicator(ctx, width, height, camera, target) {
-  if (!target) return;
-  const sx = (target.x - camera.x) * camera.zoom + width * 0.5;
-  const sy = (target.y - camera.y) * camera.zoom + height * 0.5;
-  const margin = 44;
-  if (sx >= margin && sx <= width - margin && sy >= margin && sy <= height - margin) return;
-
-  const cx = width * 0.5;
-  const cy = height * 0.5;
-  const angle = Math.atan2(sy - cy, sx - cx);
-  const edgeX = Math.max(margin, Math.min(width - margin, cx + Math.cos(angle) * (width * 0.46)));
-  const edgeY = Math.max(76, Math.min(height - 76, cy + Math.sin(angle) * (height * 0.44)));
-
-  ctx.save();
-  ctx.translate(edgeX, edgeY);
-  ctx.rotate(angle);
-  ctx.fillStyle = '#f6c25b';
-  ctx.strokeStyle = '#071122';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(13, 0);
-  ctx.lineTo(-9, -8);
-  ctx.lineTo(-5, 0);
-  ctx.lineTo(-9, 8);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-}
-
-/** Compact circular star-chart radar in bottom-right of canvas stage. */
-function drawMinimap(ctx, width, height, world, ship, selectedTarget) {
-  const rad = 56;
-  const cx = width - rad - 16;
-  const cy = height - rad - 16;
-  const scale = (rad - 8) / WORLD_RADIUS;
-
-  ctx.save();
-  // Radar disc backdrop
-  ctx.fillStyle = 'rgba(6, 15, 30, 0.86)';
-  ctx.strokeStyle = 'rgba(95, 245, 224, 0.42)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Range circles
-  ctx.strokeStyle = 'rgba(114, 198, 230, 0.16)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.arc(cx, cy, rad * 0.38, 0, Math.PI * 2);
-  ctx.arc(cx, cy, rad * 0.72, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Central Dawn Star
-  ctx.fillStyle = '#ffd778';
-  ctx.beginPath();
-  ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 8 Celestial bodies
-  for (const b of world.bodies) {
-    const bx = cx + b.x * scale;
-    const by = cy + b.y * scale;
-    ctx.fillStyle = b.scanned ? '#5ff5e0' : '#f6c25b';
-    ctx.beginPath();
-    ctx.arc(bx, by, selectedTarget && selectedTarget.id === b.id ? 3.8 : 2.6, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Homebound Beacon diamond
-  const gx = cx + world.beacon.x * scale;
-  const gy = cy + world.beacon.y * scale;
-  ctx.fillStyle = '#ffe08a';
-  ctx.beginPath();
-  ctx.moveTo(gx, gy - 4.2);
-  ctx.lineTo(gx + 4.2, gy);
-  ctx.lineTo(gx, gy + 4.2);
-  ctx.lineTo(gx - 4.2, gy);
-  ctx.closePath();
-  ctx.fill();
-
-  // Ship blip
-  const sx = cx + ship.x * scale;
-  const sy = cy + ship.y * scale;
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#5ff5e0';
-  ctx.lineWidth = 1.3;
-  ctx.beginPath();
-  ctx.arc(sx, sy, 6.2, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Label
-  ctx.font = '700 10px "Segoe UI", "PingFang SC", sans-serif';
-  ctx.fillStyle = '#93b3cc';
-  ctx.textAlign = 'center';
-  ctx.fillText('星图雷达', cx, cy + rad - 6);
-  ctx.restore();
-}
-
-function roundRect(ctx, x, y, w, h, r) {
-  const rad = Math.min(r, w * 0.5, h * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.lineTo(x + w - rad, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
-  ctx.lineTo(x + w, y + h - rad);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
-  ctx.lineTo(x + rad, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
-  ctx.lineTo(x, y + rad);
-  ctx.quadraticCurveTo(x, y, x + rad, y);
-  ctx.closePath();
+export function renderGameFrame(c,w,h,st){
+  if(!c||!st)return;
+  if(st.closeup?.active&&st.closeup.body){renderCloseupScene(c,w,h,st,{renderSurveyShip,renderTacticalRadar});return;}
+  const{world,ship,survey:sv,particles}=st,cam=st.camera||{x:0,y:0,zoom:1,shakeX:0,shakeY:0},t=st.time??(st.elapsed||0);
+  const done=st.codexComplete??(sv?(sv.codexCount||0)>=(sv.codexTotal||CODEX_TOTAL):false);
+  renderStarfieldBackdrop(c,world,cam,w,h,t);if(!world)return;
+  const z=cam.zoom||1;
+  at(c,w*.5+(cam.shakeX||0),h*.5+(cam.shakeY||0),()=>{
+    c.scale(z,z);c.translate(-(cam.x||0),-(cam.y||0));
+    for(const b of world.bodies||[])if(b.orbitRadius)dc(c,0,0,b.orbitRadius,null,'#74b2e018',1.2/Math.max(.5,z));
+    c.setLineDash([18,16]);dc(c,0,0,WORLD_RADIUS||3800,null,'#6898d024',1.2/Math.max(.5,z));c.setLineDash([]);
+    renderHazardZones(c,world.hazards,t,z);if(world.star)renderCentralStar(c,world.star,t);
+    for(const b of world.bodies||[])renderCelestialBody(c,b,t,done);
+    if(world.beacon)renderHomeboundBeacon(c,world.beacon,done,t);
+    renderAnomalies(c,world.anomalies,t,z);drawWorldEffects(c,ship,sv,t);
+    if(particles)renderParticles(c,particles);renderSurveyShip(c,ship,t,1);
+  });
+  renderNavigationOverlay(c,st,w,h);renderTacticalRadar(c,world,ship,st.selectedTarget,w,h,t);
 }

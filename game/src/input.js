@@ -1,262 +1,93 @@
-// Keyboard & mouse controller plus smooth camera zoom/pan for the star chart.
+// Camera controller, coordinate transforms, keyboard flight/action hotkeys, and pointer handlers.
+import { getSelectableBodies } from './world.js';
 
-import { getSelectableObjects } from './world.js';
+export const createCameraController = (x = 420, y = -150, zoom = 0.88) => ({ x, y, zoom, targetZoom: zoom, followShip: true, shakeX: 0, shakeY: 0, shakePhase: 0, minZoom: 0.22, maxZoom: 1.85 });
 
-export const MIN_ZOOM = 0.24;
-export const MAX_ZOOM = 1.65;
-
-/** Create camera state that can smoothly follow the ship or freely pan. */
-export function createCamera(x = 410, y = -140, zoom = 0.78) {
-  return {
-    x,
-    y,
-    zoom,
-    targetZoom: zoom,
-    followShip: true,
-    viewWidth: 1000,
-    viewHeight: 800,
-  };
+export function updateCameraController(cam, ship, dt, shake = 0) {
+  if (!cam) return;
+  const d = Math.min(0.05, Math.max(0.0001, dt || 0.016));
+  cam.zoom += (cam.targetZoom - cam.zoom) * Math.min(1, d * 10);
+  if (cam.followShip && ship) {
+    const f = Math.min(1, d * 5.6);
+    cam.x += (ship.x + (ship.vx || 0) * 0.22 - cam.x) * f;
+    cam.y += (ship.y + (ship.vy || 0) * 0.22 - cam.y) * f;
+  }
+  if (shake > 0.005) { cam.shakePhase += d * 42; cam.shakeX = Math.sin(cam.shakePhase * 1.37) * shake * 14; cam.shakeY = Math.cos(cam.shakePhase * 1.91) * shake * 11.9; }
+  else { cam.shakeX = cam.shakeY = 0; }
 }
 
-/** Convert screen coordinates (relative to canvas) to world coordinates. */
-export function screenToWorld(camera, sx, sy) {
-  return {
-    x: camera.x + (sx - camera.viewWidth * 0.5) / camera.zoom,
-    y: camera.y + (sy - camera.viewHeight * 0.5) / camera.zoom,
-  };
-}
+export const screenToWorld = (c, w, h, sx, sy) => { const z = Math.max(0.05, c?.zoom || 1); return { x: (sx - w * 0.5) / z + (c?.x || 0), y: (sy - h * 0.5) / z + (c?.y || 0) }; };
+export const worldToScreen = (c, w, h, wx, wy) => ({ x: (wx - (c?.x || 0)) * (c?.zoom || 1) + w * 0.5, y: (wy - (c?.y || 0)) * (c?.zoom || 1) + h * 0.5 });
 
-/** Convert world coordinates to screen coordinates (relative to canvas). */
-export function worldToScreen(camera, wx, wy) {
-  return {
-    x: (wx - camera.x) * camera.zoom + camera.viewWidth * 0.5,
-    y: (wy - camera.y) * camera.zoom + camera.viewHeight * 0.5,
-  };
-}
-
-/** Pick the closest selectable celestial object under a screen point. */
-export function pickWorldObject(world, camera, sx, sy) {
-  const wp = screenToWorld(camera, sx, sy);
-  const objects = getSelectableObjects(world);
-  let best = null;
-  let bestDist = Infinity;
-
-  for (const obj of objects) {
-    const hitRadius = Math.max(obj.radius + 16, 26 / camera.zoom);
-    const d = Math.hypot(wp.x - obj.x, wp.y - obj.y);
-    if (d <= hitRadius && d < bestDist) {
-      best = obj;
-      bestDist = d;
-    }
+function hitTest(world, cam, wx, wy) {
+  const z = Math.max(0.22, cam?.zoom || 1);
+  let best = null, bestS = Infinity;
+  for (const it of getSelectableBodies(world)) {
+    const hr = Math.max((it.radius || 28) * 1.28, 30 / z), d = Math.hypot(it.x - wx, it.y - wy);
+    if (d <= hr && d / Math.max(24, hr) < bestS) { bestS = d / Math.max(24, hr); best = it; }
   }
   return best;
 }
 
-/** Update camera zoom interpolation and optional ship-following. */
-export function updateCamera(camera, ship, dt) {
-  camera.zoom += (camera.targetZoom - camera.zoom) * Math.min(1, dt * 10);
-  if (camera.followShip) {
-    // Subtle look-ahead in direction of ship velocity
-    const leadX = ship.x + ship.vx * 0.22;
-    const leadY = ship.y + ship.vy * 0.22;
-    const lerp = Math.min(1, dt * 6.5);
-    camera.x += (leadX - camera.x) * lerp;
-    camera.y += (leadY - camera.y) * lerp;
-  }
-}
+export function bindGameInputs(canvas, camera, getWorld, getCloseup, cb = {}) {
+  const held = new Set(), drag = { active: false, moved: false, sx: 0, sy: 0, lx: 0, ly: 0 };
+  const prevent = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+  const map = {
+    KeyE: () => cb.onScan?.(), Space: () => cb.onExtractOrDock?.(), KeyF: () => cb.onRefine?.(),
+    KeyV: () => cb.onToggleCloseup?.(), KeyM: () => cb.onToggleCodex?.(), KeyH: () => cb.onToggleHandbook?.(),
+    KeyC: () => cb.onCenterCamera?.(), KeyP: () => cb.onTogglePause?.(), Escape: () => cb.onEscape?.(),
+    Digit1: () => cb.onChoiceKey?.(0), Numpad1: () => cb.onChoiceKey?.(0), Digit2: () => cb.onChoiceKey?.(1), Numpad2: () => cb.onChoiceKey?.(1),
+  };
+  const ptOf = (ev) => { const r = canvas.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top, w: r.width || canvas.clientWidth || 960, h: r.height || canvas.clientHeight || 720 }; };
 
-/** Bind keyboard & pointer events to the canvas and window. */
-export function attachInput(canvas, camera, getWorld, callbacks) {
-  const keys = {
-    up: false,
-    down: false,
-    left: false,
-    right: false,
-    brake: false,
+  const onKD = (ev) => {
+    const t = ev.target?.tagName?.toUpperCase();
+    if (t === 'INPUT' || t === 'TEXTAREA') return;
+    cb.onUserGesture?.(); if (prevent.has(ev.code)) ev.preventDefault();
+    held.add(ev.code); if (!ev.repeat) map[ev.code]?.();
+  };
+  const onKU = (ev) => held.delete(ev.code);
+  const onBlur = () => { held.clear(); drag.active = false; };
+  const onWheel = (ev) => {
+    if (getCloseup?.()) return;
+    ev.preventDefault(); cb.onUserGesture?.();
+    camera.targetZoom = Math.max(camera.minZoom, Math.min(camera.maxZoom, camera.targetZoom * (ev.deltaY < 0 ? 1.13 : 1 / 1.13)));
+  };
+  const onDown = (ev) => {
+    if (ev.button !== 0) return;
+    cb.onUserGesture?.(); if (getCloseup?.()) return;
+    const p = ptOf(ev); Object.assign(drag, { active: true, moved: false, sx: p.x, sy: p.y, lx: p.x, ly: p.y });
+    canvas.style.cursor = 'grabbing';
+  };
+  const onMove = (ev) => {
+    if (getCloseup?.()) { canvas.style.cursor = 'default'; return; }
+    const p = ptOf(ev);
+    if (drag.active) {
+      if (Math.hypot(p.x - drag.sx, p.y - drag.sy) > 6) drag.moved = true;
+      if (drag.moved) { camera.followShip = false; camera.x -= (p.x - drag.lx) / Math.max(0.2, camera.zoom); camera.y -= (p.y - drag.ly) / Math.max(0.2, camera.zoom); }
+      drag.lx = p.x; drag.ly = p.y; return;
+    }
+    const wp = screenToWorld(camera, p.w, p.h, p.x, p.y), hit = hitTest(getWorld(), camera, wp.x, wp.y);
+    canvas.style.cursor = hit ? 'pointer' : 'grab'; cb.onHoverTarget?.(hit);
+  };
+  const onUp = (ev) => {
+    if (!drag.active) return;
+    const moved = drag.moved; drag.active = drag.moved = false;
+    if (getCloseup?.()) { canvas.style.cursor = 'default'; return; }
+    const p = ptOf(ev), wp = screenToWorld(camera, p.w, p.h, p.x, p.y), hit = hitTest(getWorld(), camera, wp.x, wp.y);
+    canvas.style.cursor = hit ? 'pointer' : 'grab'; if (!moved) cb.onSelectTarget?.(hit);
   };
 
-  let isDragging = false;
-  let dragMoved = false;
-  let dragStartX = 0;
-  let dragStartY = 0;
-  let camStartX = 0;
-  let camStartY = 0;
-  let mouseX = 0;
-  let mouseY = 0;
-  let hoveredObject = null;
-
-  function onKeyDown(e) {
-    if (e.repeat && ['KeyE', 'Space', 'KeyM', 'Escape', 'KeyF', 'KeyC'].includes(e.code)) {
-      return;
-    }
-    callbacks.onUserInteract();
-
-    switch (e.code) {
-      case 'KeyW':
-      case 'ArrowUp':
-        keys.up = true;
-        camera.followShip = true;
-        e.preventDefault();
-        break;
-      case 'KeyS':
-      case 'ArrowDown':
-        keys.down = true;
-        camera.followShip = true;
-        e.preventDefault();
-        break;
-      case 'KeyA':
-      case 'ArrowLeft':
-        keys.left = true;
-        camera.followShip = true;
-        e.preventDefault();
-        break;
-      case 'KeyD':
-      case 'ArrowRight':
-        keys.right = true;
-        camera.followShip = true;
-        e.preventDefault();
-        break;
-      case 'ShiftLeft':
-      case 'ShiftRight':
-        keys.brake = true;
-        break;
-      case 'KeyE':
-        callbacks.onScan();
-        e.preventDefault();
-        break;
-      case 'Space':
-        callbacks.onMineOrDock();
-        e.preventDefault();
-        break;
-      case 'KeyM':
-        callbacks.onToggleCodex();
-        e.preventDefault();
-        break;
-      case 'KeyF':
-        callbacks.onRefine();
-        e.preventDefault();
-        break;
-      case 'KeyC':
-        camera.followShip = true;
-        break;
-      case 'Escape':
-        callbacks.onEscape();
-        e.preventDefault();
-        break;
-      case 'Equal':
-      case 'NumpadAdd':
-        camera.targetZoom = Math.min(MAX_ZOOM, camera.targetZoom * 1.18);
-        break;
-      case 'Minus':
-      case 'NumpadSubtract':
-        camera.targetZoom = Math.max(MIN_ZOOM, camera.targetZoom / 1.18);
-        break;
-      default:
-        break;
-    }
-  }
-
-  function onKeyUp(e) {
-    switch (e.code) {
-      case 'KeyW':
-      case 'ArrowUp':
-        keys.up = false;
-        break;
-      case 'KeyS':
-      case 'ArrowDown':
-        keys.down = false;
-        break;
-      case 'KeyA':
-      case 'ArrowLeft':
-        keys.left = false;
-        break;
-      case 'KeyD':
-      case 'ArrowRight':
-        keys.right = false;
-        break;
-      case 'ShiftLeft':
-      case 'ShiftRight':
-        keys.brake = false;
-        break;
-      default:
-        break;
-    }
-  }
-
-  function onPointerDown(e) {
-    if (e.button !== 0) return;
-    callbacks.onUserInteract();
-    const rect = canvas.getBoundingClientRect();
-    dragStartX = e.clientX - rect.left;
-    dragStartY = e.clientY - rect.top;
-    camStartX = camera.x;
-    camStartY = camera.y;
-    isDragging = true;
-    dragMoved = false;
-  }
-
-  function onPointerMove(e) {
-    const rect = canvas.getBoundingClientRect();
-    mouseX = e.clientX - rect.left;
-    mouseY = e.clientY - rect.top;
-
-    if (isDragging) {
-      const dx = mouseX - dragStartX;
-      const dy = mouseY - dragStartY;
-      if (Math.hypot(dx, dy) > 5) {
-        dragMoved = true;
-        camera.followShip = false;
-        camera.x = camStartX - dx / camera.zoom;
-        camera.y = camStartY - dy / camera.zoom;
-      }
-    }
-
-    const world = getWorld();
-    hoveredObject = pickWorldObject(world, camera, mouseX, mouseY);
-    canvas.style.cursor = isDragging && dragMoved ? 'grabbing' : hoveredObject ? 'pointer' : 'grab';
-  }
-
-  function onPointerUp(e) {
-    if (!isDragging) return;
-    isDragging = false;
-    const rect = canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-
-    if (!dragMoved) {
-      const picked = pickWorldObject(getWorld(), camera, sx, sy);
-      if (picked) {
-        callbacks.onSelectTarget(picked);
-      }
-    }
-    canvas.style.cursor = hoveredObject ? 'pointer' : 'grab';
-  }
-
-  function onWheel(e) {
-    e.preventDefault();
-    callbacks.onUserInteract();
-    const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-    camera.targetZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camera.targetZoom * factor));
-  }
-
-  function onBlur() {
-    keys.up = keys.down = keys.left = keys.right = keys.brake = false;
-    isDragging = false;
-  }
-
-  window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', onBlur);
-  canvas.addEventListener('pointerdown', onPointerDown);
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
-  canvas.addEventListener('wheel', onWheel, { passive: false });
-
+  window.addEventListener('keydown', onKD); window.addEventListener('keyup', onKU); window.addEventListener('blur', onBlur);
+  canvas.addEventListener('wheel', onWheel, { passive: false }); canvas.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
   return {
-    keys,
-    getHover: () => ({ object: hoveredObject, x: mouseX, y: mouseY }),
-    clearHover: () => {
-      hoveredObject = null;
+    getFlightInput: () => ({ forward: held.has('KeyW') || held.has('ArrowUp'), backward: held.has('KeyS') || held.has('ArrowDown'), left: held.has('KeyA') || held.has('ArrowLeft'), right: held.has('KeyD') || held.has('ArrowRight'), brake: held.has('ShiftLeft') || held.has('ShiftRight') }),
+    resetKeys: () => held.clear(),
+    destroy() {
+      window.removeEventListener('keydown', onKD); window.removeEventListener('keyup', onKU); window.removeEventListener('blur', onBlur);
+      canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
     },
   };
 }

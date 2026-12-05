@@ -1,322 +1,109 @@
-// DOM HUD, Discovery Log panel, Codex modal, tooltips, and Endgame / Failure overlays.
+// HUD controller, compact 5-entry log panel, non-blocking anomaly card, and modals.
+const fmt=(s)=>{s=Math.max(0,Math.floor(s||0));return`${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;};
+const esc=(v)=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const orb=(k)=>{const m={frost:['#eefaff,#7fd4f5 52%,#245a92','1px solid #96f8ff'],dune:['#f9c882,#d4793c 55%,#5c2212','1px solid #ffc074'],asteroid_belt:['#d9c7a6,#7a6a5e 55%,#2d2624','1px dashed #ffd472'],ringed_giant:['#a8f0e2,#2d8f92 52%,#133652','2px solid #f4d694'],station:['#d6ecfa,#5a7b9e 56%,#1c2e45','1px solid #72efff'],ocean:['#58d8ff,#1562b2 55%,#061b42','1px solid #68ffe0'],lava:['#ff9838,#702218 52%,#1a0b0c','1px solid #ff7638'],pulsar:['#fff,#68d4ff 40%,#4842b8','1px solid #a8f2ff']},[g,b]=m[k]||m.frost;return`background:radial-gradient(circle at 32% 32%,${g});border:${b}`;};
 
-import { CODEX_TOTAL } from './world.js';
-import { estimateFuelTo } from './ship.js';
-import { formatMissionTime } from './scan.js';
+export function createHudController(h={}){
+  const $=(id)=>document.getElementById(id),on=(n,fn)=>n?.addEventListener('click',fn),go=(k1,k2,...a)=>(h[k1]||h[k2])?.(...a);
+  const el={cf:$('chip-fuel'),ff:$('fuel-fill'),vf:$('val-fuel'),vo:$('val-ore'),vs:$('val-stardust'),cc:$('chip-codex'),vc:$('val-codex'),vt:$('val-speed-time'),bc:$('btn-codex'),bh:$('btn-handbook'),bv:$('btn-closeup'),br:$('btn-center'),ba:$('btn-audio'),bp:$('btn-pause'),ban:$('status-banner'),ac:$('anomaly-choice-card'),atag:$('anomaly-tag'),atit:$('anomaly-title'),asum:$('anomaly-summary'),ach:$('anomaly-choices'),dt:$('dock-title'),ds:$('dock-subtitle'),db:$('dock-badge'),dm:$('dock-meta'),bSc:$('btn-scan'),bEx:$('btn-extract'),bDc:$('btn-dock-closeup'),bRf:$('btn-refine'),lp:$('log-progress-pill'),ps:$('perk-strip'),ll:$('log-list'),lm:$('log-more-pill'),ov:$('modal-overlay'),mt:$('modal-title'),mb:$('modal-body'),mf:$('modal-footer'),mc:$('modal-close')};
+  let exp=false,lSig='',pSig='',aId=null,aCb=null;
+  for(const[n,k1,k2]of[[el.bc,'onOpenCodex'],[el.bh,'onOpenHandbook'],[el.bv,'onToggleCloseup'],[el.br,'onCenterCamera','onCenter'],[el.ba,'onToggleMute','onToggleAudio'],[el.bp,'onTogglePause','onPause'],[el.bSc,'onScan'],[el.bEx,'onMineOrDock','onExtractOrDock'],[el.bDc,'onToggleCloseup'],[el.bRf,'onRefine']])on(n,()=>go(k1,k2));
+  on(el.mc,closeModal);on(el.ov,(e)=>e.target===el.ov&&closeModal());on(el.lm,()=>{exp=!exp;lSig='';});
 
-/** Query and bind all HUD controls and return a clean render/state UI controller. */
-export function createUIController(handlers) {
-  const els = {
-    fuelVal: document.getElementById('hud-fuel-val'),
-    fuelBar: document.getElementById('hud-fuel-bar'),
-    fuelChip: document.getElementById('hud-fuel-chip'),
-    oreVal: document.getElementById('hud-ore-val'),
-    stardustVal: document.getElementById('hud-stardust-val'),
-    codexVal: document.getElementById('hud-codex-val'),
-    speedVal: document.getElementById('hud-speed-val'),
-    timeVal: document.getElementById('hud-time-val'),
-    logCount: document.getElementById('log-count'),
-    logList: document.getElementById('log-list'),
-    targetName: document.getElementById('target-name'),
-    targetMeta: document.getElementById('target-meta'),
-    targetHint: document.getElementById('target-hint'),
-    btnScan: document.getElementById('btn-scan'),
-    btnMine: document.getElementById('btn-mine'),
-    btnRefine: document.getElementById('btn-refine'),
-    btnCodex: document.getElementById('btn-codex'),
-    btnCenter: document.getElementById('btn-center'),
-    btnMute: document.getElementById('btn-mute'),
-    btnPause: document.getElementById('btn-pause'),
-    banner: document.getElementById('status-banner'),
-    tooltip: document.getElementById('hover-tooltip'),
-    modalOverlay: document.getElementById('modal-overlay'),
-    modalContent: document.getElementById('modal-content'),
-  };
+  const setBanner=(t,tone='info')=>{if(el.ban&&t){el.ban.textContent=t;el.ban.className=`tone-${tone||'info'}`;}};
+  const setAudioMuted=(m)=>{if(el.ba){el.ba.textContent=m?'静音中':'音效开';el.ba.classList.toggle('active',!m);}};
+  const isModalOpen=()=>Boolean(el.ov&&!el.ov.classList.contains('hidden'));
+  function closeModal(){el.ov?.classList.add('hidden');}
+  function showModal(t,b,f){if(!el.ov)return;el.mt.textContent=t;el.mb.innerHTML=b;el.mf.innerHTML=f;el.ov.classList.remove('hidden');}
 
-  els.btnScan.addEventListener('click', handlers.onScan);
-  els.btnMine.addEventListener('click', handlers.onMineOrDock);
-  els.btnRefine.addEventListener('click', handlers.onRefine);
-  els.btnCodex.addEventListener('click', handlers.onToggleCodex);
-  els.btnCenter.addEventListener('click', handlers.onCenter);
-  els.btnMute.addEventListener('click', handlers.onToggleMute);
-  els.btnPause.addEventListener('click', handlers.onTogglePause);
-
-  let lastLogSignature = '';
-  let toastText = '';
-  let toastTimer = 0;
-
-  /** Show a temporary crisp status banner above the bottom dock. */
-  function showBanner(text, duration = 3.2, accent = 'cyan') {
-    toastText = text;
-    toastTimer = duration;
-    els.banner.textContent = text;
-    els.banner.dataset.accent = accent;
-    els.banner.classList.add('visible');
-  }
-
-  /** Keep a persistent mission callout visible (e.g., Beacon Ready). */
-  function setPersistentBanner(text, accent = 'gold') {
-    toastText = text;
-    toastTimer = 9999;
-    els.banner.textContent = text;
-    els.banner.dataset.accent = accent;
-    els.banner.classList.add('visible');
-  }
-
-  /** Update top HUD counters, target telemetry card, discovery log, and hover tooltip. */
-  function updateHUD(state, dt) {
-    const { ship, survey, selectedTarget, hovered, elapsed, muted, speed } = state;
-
-    // Top bar numeric readouts
-    const fuelPct = Math.round((ship.fuel / ship.maxFuel) * 100);
-    els.fuelVal.textContent = `${fuelPct}%`;
-    els.fuelBar.style.width = `${Math.max(0, Math.min(100, fuelPct))}%`;
-    els.fuelChip.classList.toggle('low', fuelPct <= 25);
-    els.fuelChip.classList.toggle('mid', fuelPct > 25 && fuelPct <= 45);
-
-    els.oreVal.textContent = String(Math.round(ship.ore));
-    els.stardustVal.textContent = String(Math.round(ship.stardust));
-    els.codexVal.textContent = `${survey.codexCount} / ${CODEX_TOTAL}`;
-    els.speedVal.textContent = `${Math.round(speed)} m/s`;
-    els.timeVal.textContent = formatMissionTime(elapsed);
-
-    els.btnMute.textContent = muted ? '静音中' : '音效开';
-    els.btnMute.classList.toggle('muted', muted);
-
-    // Bottom-left target telemetry card
-    if (selectedTarget) {
-      const dist = Math.round(Math.hypot(selectedTarget.x - ship.x, selectedTarget.y - ship.y));
-      const estFuel = estimateFuelTo(ship, selectedTarget);
-      els.targetName.textContent = `${selectedTarget.name} · ${selectedTarget.subtitle}`;
-      els.targetMeta.textContent = `距离 ${dist} AU  |  预计耗油 ${estFuel}%`;
-
-      if (selectedTarget.kind === 'beacon') {
-        els.targetHint.textContent =
-          survey.codexCount >= CODEX_TOTAL
-            ? '图鉴已集齐！靠近后按 [SPACE] 激活归雁信标'
-            : `终点灯塔（图鉴 ${survey.codexCount}/${CODEX_TOTAL}，靠近可提前归航）`;
-        els.btnMine.textContent = '启动信标 [Space]';
-      } else if (selectedTarget.kind === 'anomaly') {
-        els.targetHint.textContent = selectedTarget.resolved
-          ? '异常信号已解析完毕'
-          : '靠近后按 [E] 扫描解析，触发随机星海事件';
-        els.btnMine.textContent = '回收异常 [Space]';
-      } else {
-        const scanTxt = selectedTarget.scanned ? '已录入图鉴' : '未扫描 [E]';
-        const oreTxt = selectedTarget.oreLeft > 0 ? `剩余矿石 ${selectedTarget.oreLeft}` : '矿脉已采罄';
-        els.targetHint.textContent = `${scanTxt} · ${oreTxt}` + (selectedTarget.canTrade ? ' · 可对接补油' : '');
-        els.btnMine.textContent = selectedTarget.canTrade && selectedTarget.oreLeft <= 0
-          ? '船坞补油 [Space]'
-          : '采集矿石 [Space]';
-      }
-    } else {
-      els.targetName.textContent = '自由巡航 · 点击星图天体设定航向';
-      els.targetMeta.textContent = 'WASD 推进  |  Shift 制动  |  滚轮缩放';
-      els.targetHint.textContent = '靠近晨曦主星外环可自动采氢补燃';
-      els.btnMine.textContent = '采集/对接 [Space]';
-    }
-
-    // Refine button enabled indicator
-    els.btnRefine.disabled = ship.ore < 25 || ship.fuel >= ship.maxFuel - 0.5;
-
-    // Update Discovery Log DOM only when entries change
-    const sig = survey.log.map((item) => `${item.id}:${item.highlight ? 1 : 0}`).join(',');
-    if (sig !== lastLogSignature) {
-      lastLogSignature = sig;
-      els.logCount.textContent = `${survey.log.length} 条记录`;
-      els.logList.innerHTML = survey.log
-        .map(
-          (item) => `
-          <article class="log-entry${item.highlight ? ' is-highlight' : ''}">
-            <div class="log-head">
-              <span class="log-badge badge-${escapeHtml(item.badge)}">${escapeHtml(item.badge)}</span>
-              <span class="log-time">${escapeHtml(item.timeStr)}</span>
-            </div>
-            <div class="log-title">${escapeHtml(item.title)}</div>
-            <div class="log-detail">${escapeHtml(item.detail)}</div>
-          </article>
-        `
-        )
-        .join('');
-    }
-
-    // Floating hover tooltip on canvas
-    if (hovered && hovered.object) {
-      const obj = hovered.object;
-      const dist = Math.round(Math.hypot(obj.x - ship.x, obj.y - ship.y));
-      const status =
-        obj.kind === 'beacon'
-          ? `终点跃迁灯塔 (${survey.codexCount}/${CODEX_TOTAL})`
-          : obj.kind === 'anomaly'
-            ? '未解析异常信号'
-            : obj.scanned
-              ? `✓ 已勘测 · 矿石余量 ${obj.oreLeft}`
-              : `未勘测 · 蕴藏矿石 ${obj.oreLeft}`;
-      els.tooltip.innerHTML = `
-        <div class="tt-name">${escapeHtml(obj.name)} <span>${escapeHtml(obj.subtitle)}</span></div>
-        <div class="tt-row">距离 <b>${dist} AU</b> · ${escapeHtml(status)}</div>
-        <div class="tt-sub">左键点击设为导航目标</div>
-      `;
-      els.tooltip.style.left = `${Math.min(window.innerWidth - 330, hovered.x + 18)}px`;
-      els.tooltip.style.top = `${Math.max(72, hovered.y - 16)}px`;
-      els.tooltip.classList.add('visible');
-    } else {
-      els.tooltip.classList.remove('visible');
-    }
-
-    // Auto-hide transient banner
-    if (toastTimer > 0 && toastTimer < 9000) {
-      toastTimer -= dt;
-      if (toastTimer <= 0 && toastText) {
-        els.banner.classList.remove('visible');
-      }
-    }
-  }
-
-  /** Hide any open modal overlay. */
-  function closeModal() {
-    els.modalOverlay.classList.remove('open');
-    els.modalContent.innerHTML = '';
-  }
-
-  /** Render the 8-entry《星尘图鉴》Codex modal. */
-  function openCodexModal(world, survey, onSelectBody) {
-    const cards = world.bodies
-      .map((b) => {
-        const scanned = b.scanned;
-        return `
-          <div class="codex-card ${scanned ? 'scanned' : 'unscanned'}" data-body-id="${b.id}">
-            <div class="codex-orb" style="background: radial-gradient(circle at 32% 32%, ${b.primaryColor}, ${b.secondaryColor}); box-shadow: 0 0 14px ${b.glowColor};"></div>
-            <div class="codex-body">
-              <div class="codex-title">
-                <span>${escapeHtml(b.name)}</span>
-                <small>${escapeHtml(b.subtitle)}</small>
-                <em class="codex-tag">${scanned ? '已收录' : '待勘测'}</em>
-              </div>
-              <div class="codex-lore">${scanned ? escapeHtml(b.lore) : '尚未完成近距扫描，点击卡片设为星图导航目标。'}</div>
-              <div class="codex-perk">${scanned ? `特性：${escapeHtml(b.trait)} · ${escapeHtml(b.perk)}` : `轨道半径：约 ${Math.round(b.orbitDist)} AU`}</div>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-
-    els.modalContent.innerHTML = `
-      <div class="modal-header">
-        <div>
-          <h2>《星尘图鉴》· 勘测进度 ${survey.codexCount} / ${CODEX_TOTAL}</h2>
-          <p>勘测全部 8 处星体可解锁飞船增益并最大化归航评级，点击任意卡片设定导航。</p>
-        </div>
-        <button class="btn-primary" id="modal-close-btn">关闭 [M / Esc]</button>
-      </div>
-      <div class="codex-grid">${cards}</div>
-    `;
-
-    els.modalOverlay.classList.add('open');
-    document.getElementById('modal-close-btn').addEventListener('click', handlers.onCloseModal);
-    els.modalContent.querySelectorAll('.codex-card').forEach((card) => {
-      card.addEventListener('click', () => {
-        onSelectBody(card.dataset.bodyId);
-        handlers.onCloseModal();
-      });
+  function openAnomalyChoice(anom,cb){
+    if(!el.ac||!anom)return;aId=anom.id||'anomaly';aCb=cb||h.onChooseAnomaly||null;
+    el.atag.textContent=anom.eventTag||(anom.highRisk?'高危抉择事件':'深空异常事件');
+    el.atit.textContent=anom.eventTitle||anom.name||'深空异常信号';el.asum.textContent=anom.eventSummary||'';el.ach.innerHTML='';
+    (anom.choices||[]).forEach((ch,i)=>{
+      const b=document.createElement('button');b.type='button';b.className=`choice-btn accent-${ch.accent||(i?'cyan':'amber')}`;
+      b.innerHTML=`<div class="choice-top"><span class="choice-key">[${esc(ch.key||i+1)}]</span><span>${esc(ch.label)}</span></div><div class="choice-hint">${esc(ch.effectHint)}</div>`;
+      b.addEventListener('click',()=>aCb?.(i,anom));el.ach.appendChild(b);
     });
+    el.ac.classList.remove('hidden');
+  }
+  function closeAnomalyChoice(){aId=null;aCb=null;el.ac?.classList.add('hidden');}
+
+  function openCodexModal(world,sv,onSel){
+    const bodies=world?.bodies||[],cnt=sv?.codexCount??bodies.filter((b)=>b.scanned).length;
+    showModal(`《星尘图鉴》 · 已收录 ${cnt} / ${sv?.codexTotal||bodies.length||8}`,`<p class="m-tip">点击星体卡片锁定导航与绕行路线。</p><div class="codex-grid" id="cg"></div>`,`<button class="hud-btn primary" id="m-ok">返回星图</button>`);
+    const g=el.mb.querySelector('#cg');
+    bodies.forEach((b)=>{
+      const c=document.createElement('div');c.className=`codex-card${b.scanned?' scanned':''}`;
+      c.innerHTML=`<div class="planet-orb" style="${orb(b.kind)}"></div><div class="codex-info"><div class="codex-head"><span class="codex-name">${esc(b.name)} · <span class="codex-sub">${esc(b.subtitle)}</span></span><span class="codex-state">${b.scanned?'已收录 ✓':'未勘测'}</span></div><div class="codex-lore">${esc(b.lore||b.trait)}</div><div class="codex-perk">${b.scanned?'已激活：':'解锁：'}${esc(b.perk)}</div></div>`;
+      c.addEventListener('click',()=>{closeModal();(onSel||h.onSelectTarget)?.(b);});g.appendChild(c);
+    });
+    on(el.mf.querySelector('#m-ok'),closeModal);
   }
 
-  /** Render Pause overlay with quick controls reference. */
-  function openPauseModal(seed) {
-    els.modalContent.innerHTML = `
-      <div class="modal-center">
-        <h2>远航已暂停</h2>
-        <p class="modal-sub">星尘远航 · STARDUST VOYAGE（星图种子 #${seed}）</p>
-        <div class="help-box">
-          <div><b>WASD / 方向键</b>：推进飞行（带惯性漂移，滑行不耗油）</div>
-          <div><b>Shift</b>：逆向姿态制动稳定</div>
-          <div><b>鼠标滚轮 / 拖拽</b>：缩放与平移星图，<b>C</b> 键回中飞船</div>
-          <div><b>点击天体</b>：设定导航航向与耗油预估</div>
-          <div><b>E 键</b>：扫描附近天体或异常信号，更新图鉴与日志</div>
-          <div><b>Space 键</b>：采集矿石、旧港七号补油、启动归雁信标</div>
-          <div><b>F 键</b>：船载微精炼器（25 矿石 → 应急燃料）</div>
-        </div>
-        <div class="modal-actions">
-          <button class="btn-primary" id="pause-resume">继续远航 [Esc]</button>
-          <button class="btn-secondary" id="pause-restart">重新开始本星图</button>
-        </div>
-      </div>
-    `;
-    els.modalOverlay.classList.add('open');
-    document.getElementById('pause-resume').addEventListener('click', handlers.onTogglePause);
-    document.getElementById('pause-restart').addEventListener('click', () => handlers.onRestart(false));
+  function openHandbookModal(){
+    showModal('《星尘远航 · 勘测航行手册》',`<div class="handbook-grid"><div class="handbook-sec"><h3>1. 燃料航线与补给</h3><ul><li><b>主星采氢圈</b>：驶入晨曦主星黄虚线内低速回油。</li><li><b>矿石炼油 [F]</b>：25 矿石炼油（荧惑裂谷增产 +25%）。</li><li><b>旧港七号</b>：按 <b>Space</b> 优惠以矿换油。</li><li><b>航线对比</b>：穿越危险区显示红线直穿与绿线绕行油耗。</li></ul></div><div class="handbook-sec"><h3>2. 三类深空危险航区</h3><ul><li><b>日冕耀斑</b>：耗油 <b>×1.85</b>，周边伴生高危异常。</li><li><b>深空碎岩带</b>：碎岩阻滞航速，耗油 <b>×1.45</b>。</li><li><b>强引力阱</b>：向心引力牵引，挣脱耗油 <b>×1.55</b>。</li></ul></div><div class="handbook-sec"><h3>3. 高危异常抉择 [1]/[2]</h3><p>靠近异常按 <b>[E]</b> 扫描触发抉择：<b>[1]</b> 打捞矿石燃料救急，或 <b>[2]</b> 解码获取星尘与永久舰体增幅。</p></div><div class="handbook-sec"><h3>4. 近轨特写 [V] 与归航</h3><p>进入近轨圈按 <b>[V]</b> 切入行星地平线视角扫描。集齐 <b>8/8 图鉴</b>后前往「归雁信标」按 <b>Space</b> 归航！</p></div></div>`,`<button class="hud-btn primary" id="hb-ok">明白，继续航行</button>`);
+    on(el.mf.querySelector('#hb-ok'),closeModal);
   }
 
-  /** Render Fuel-Out Failure overlay with restart option. */
-  function openFailureModal(ship, survey, elapsed) {
-    els.modalContent.innerHTML = `
-      <div class="modal-center">
-        <div class="grade-badge grade-fail">漂流</div>
-        <h2>燃料耗尽 · 孤舟失速</h2>
-        <p class="modal-sub">勘测船主推进剂已归零且矿石不足以应急精炼，信号飘散在深空。</p>
-        <div class="summary-grid">
-          <div class="sum-card"><span>图鉴进度</span><b>${survey.codexCount} / ${CODEX_TOTAL}</b></div>
-          <div class="sum-card"><span>星尘收益</span><b>${Math.round(ship.stardust)}</b></div>
-          <div class="sum-card"><span>采集矿石</span><b>${survey.totalOreMined}</b></div>
-          <div class="sum-card"><span>航行用时</span><b>${formatMissionTime(elapsed)}</b></div>
-        </div>
-        <div class="modal-actions">
-          <button class="btn-primary" id="fail-retry">重新启航</button>
-          <button class="btn-secondary" id="fail-newseed">生成新星图</button>
-        </div>
-      </div>
-    `;
-    els.modalOverlay.classList.add('open');
-    document.getElementById('fail-retry').addEventListener('click', () => handlers.onRestart(false));
-    document.getElementById('fail-newseed').addEventListener('click', () => handlers.onRestart(true));
+  function openPauseModal(seed){
+    showModal('航行已暂停',`<p>当前星域：<b class="mono-cy">SEED #${esc(seed??7)}</b></p><p class="m-tip">可继续当前航行、查阅手册或重新启航。</p>`,`<button class="hud-btn" id="p-hb">手册 [H]</button><button class="hud-btn amber" id="p-re">重新启航</button><button class="hud-btn primary" id="p-go">继续 [Esc]</button>`);
+    on(el.mf.querySelector('#p-hb'),openHandbookModal);on(el.mf.querySelector('#p-re'),()=>{closeModal();go('onRestart');});on(el.mf.querySelector('#p-go'),()=>{closeModal();go('onTogglePause','onPause');});
   }
 
-  /** Render Endgame Victory / Beacon Scoring screen. */
-  function openVictoryModal(ship, survey, elapsed, score) {
-    const canKeepExploring = survey.codexCount < CODEX_TOTAL;
-    els.modalContent.innerHTML = `
-      <div class="modal-center">
-        <div class="grade-badge grade-win">${escapeHtml(score.grade)}</div>
-        <h2>归雁信标已激活 · 远航结算</h2>
-        <p class="modal-sub">授予称号：<b>${escapeHtml(score.title)}</b> · 综合评分 <b>${score.total}</b></p>
-        <div class="summary-grid">
-          <div class="sum-card"><span>星尘图鉴</span><b>${survey.codexCount} / ${CODEX_TOTAL}</b><small>+${score.codexPoints + score.fullBonus} 分</small></div>
-          <div class="sum-card"><span>星尘 / 矿石</span><b>${Math.round(ship.stardust)} / ${Math.round(ship.ore)}</b><small>资源 +${score.resourcePoints} 分</small></div>
-          <div class="sum-card"><span>剩余燃料</span><b>${Math.round(ship.fuel)}%</b><small>异常事件 ${survey.totalAnomalies} 次</small></div>
-          <div class="sum-card"><span>远航用时</span><b>${formatMissionTime(elapsed)}</b><small>效率 +${score.timeBonus} 分</small></div>
-        </div>
-        <div class="modal-actions">
-          ${canKeepExploring ? '<button class="btn-secondary" id="win-continue">继续补全图鉴</button>' : ''}
-          <button class="btn-primary" id="win-new">开启新星图远航</button>
-          <button class="btn-secondary" id="win-replay">重玩当前星图</button>
-        </div>
-      </div>
-    `;
-    els.modalOverlay.classList.add('open');
-    if (canKeepExploring) {
-      document.getElementById('win-continue').addEventListener('click', handlers.onCloseModal);
+  const sb=(n,l)=>`<div class="stat-box"><div class="stat-num">${esc(n)}</div><div class="stat-lbl">${l}</div></div>`;
+  function openVictoryModal(ship,sv,elapsed,score){
+    showModal('✦ 跃迁归航成功 · 《星尘图鉴》圆满完成',`<p>「星澜号」与外环「归雁信标」建立满载共振，晨曦星域观测数据已传回母星！</p><div class="summary-stats">${sb(score||0,'综合评分')}${sb(fmt(elapsed),'远航用时')}${sb(Math.round(ship?.stardust||0),'累计星尘')}${sb(`${sv?.codexCount||8} / 8`,'图鉴收录')}${sb(sv?.totalAnomalies||0,'异常抉择')}${sb(sv?.totalOreMined||0,'开采晶矿')}</div>`,`<button class="hud-btn gold" id="w-re">开启新的远航</button>`);
+    on(el.mf.querySelector('#w-re'),()=>{closeModal();go('onRestart');});
+  }
+  function openFailureModal(ship,sv,elapsed){
+    showModal('⚠ 推进燃料耗尽 · 飞船失速滞留',`<p>推进剂耗尽且矿石不足以炼油。请留意红线危险区额外油耗，及时绕行、炼油 [F] 或返回主星采氢圈。</p><div class="summary-stats">${sb(`${sv?.codexCount||0} / 8`,'已收录图鉴')}${sb(fmt(elapsed),'航行用时')}${sb(Math.round(ship?.stardust||0),'带回星尘')}</div>`,`<button class="hud-btn amber" id="f-re">重新启航</button>`);
+    on(el.mf.querySelector('#f-re'),()=>{closeModal();go('onRestart');});
+  }
+
+  function renderLog(sv,ship){
+    const logs=Array.isArray(sv?.log)?sv.log:[],tot=logs.length;
+    if(el.lp)el.lp.textContent=`图鉴 ${sv?.codexCount||0} / ${sv?.codexTotal||8}`;
+    const pk=Array.isArray(ship?.unlockedPerks)?ship.unlockedPerks:[],ps=pk.join('|');
+    if(ps!==pSig&&el.ps){pSig=ps;el.ps.classList.toggle('empty',!pk.length);el.ps.innerHTML=pk.slice(0,4).map((p)=>`<span class="perk-chip">✦ ${esc(p)}</span>`).join('')+(pk.length>4?`<span class="perk-chip">+${pk.length-4}</span>`:'');}
+    const vis=exp?logs:logs.slice(0,5),sig=`${exp?1:0}:${tot}:${vis.map((l)=>`${l.id||l.title}:${l.timeStr||l.time||''}`).join('|')}`;
+    if(sig===lSig)return;lSig=sig;el.ll.classList.toggle('expanded',exp);
+    el.ll.innerHTML=vis.map((it,i)=>`<div class="log-card tone-${esc(it.tone||it.kind||'info')}${i?'':' latest'}"><div class="log-card-top"><span class="log-card-title">${esc(it.title)}</span><span class="log-card-time">${esc(it.timeStr||it.time||'00:00')}</span></div><div class="log-card-detail">${esc(it.detail)}</div></div>`).join('');
+    el.lm.classList.toggle('hidden',tot<=5);
+    if(tot>5)el.lm.textContent=exp?`收起至最新 5 条（共 ${tot} 条）`:`共 ${tot} 条勘测记录 · 显示最新 5 条`;
+  }
+
+  function update(st){
+    if(!st)return;
+    const ship=st.ship||{},sv=st.survey||{},cu=st.closeup||{},fuel=Math.max(0,Math.min(100,Math.round(ship.fuel??100))),ore=Math.max(0,Math.round(ship.ore||0));
+    const cc=sv.codexCount??0,ct=sv.codexTotal||8,done=cc>=ct;
+    el.vf.textContent=`${fuel}%`;el.vf.className=`chip-val ${fuel<=22?'coral':fuel<=45?'amber':'cyan'}`;
+    el.ff.style.width=`${fuel}%`;el.ff.className=`fuel-fill${fuel<=22?' crit':fuel<=45?' warn':''}`;
+    el.cf.classList.toggle('fuel-warn',fuel>22&&fuel<=45);el.cf.classList.toggle('fuel-crit',fuel<=22);
+    el.vo.textContent=String(ore);el.vs.textContent=String(Math.max(0,Math.round(ship.stardust||0)));
+    el.vc.textContent=`${cc}/${ct}`;el.vc.className=`chip-val ${done?'gold':'cyan'}`;el.cc.classList.toggle('codex-done',done);
+    el.vt.textContent=`${Math.round(Math.hypot(ship.vx||0,ship.vy||0))} m/s · ${fmt(st.elapsed??st.time??0)}`;
+    if(st.banner?.text)setBanner(st.banner.text,st.banner.tone||'info');
+    if(st.muted!=null)setAudioMuted(st.muted);
+    el.bp.textContent=st.paused?'继续':'暂停';el.bp.classList.toggle('active',Boolean(st.paused));
+    const tg=st.selectedTarget||st.nearestInteractable||null,rt=st.routeInfo||null,inCu=Boolean(cu.active&&cu.body);
+    const canCu=inCu||Boolean(tg?.closeupRadius&&Math.hypot((tg.x||0)-(ship.x||0),(tg.y||0)-(ship.y||0))<=tg.closeupRadius);
+    el.bv.textContent=inCu?'星图 [V]':'近轨 [V]';el.bv.classList.toggle('active',inCu);el.bv.disabled=!canCu;
+    el.bDc.textContent=inCu?'返回星图 [V]':'近轨特写 [V]';el.bDc.classList.toggle('active',inCu);el.bDc.disabled=!canCu;
+    if(tg){
+      el.dt.textContent=tg.name||'未知天体';el.ds.textContent=tg.subtitle||'';
+      const d=Math.round(Math.hypot((tg.x||0)-(ship.x||0),(tg.y||0)-(ship.y||0)));
+      const[bt,bc]=tg.kind==='beacon'&&done?['共振就绪 · 可跃迁','gold']:rt?.directCrossesHazard?['⚠ 航线经危险区','warn']:tg.scanned?['已收录图鉴 ✓','']:tg.highRisk?['高危高回报','warn']:[inCu?'近轨锁定中':'航线已锁定',''];
+      el.db.textContent=bt;el.db.className=bc;
+      const pts=[`距 ${d} km`];if(rt?.directFuel!=null)pts.push(rt.hasDetour?`直穿耗油 ${rt.directFuel}% / 绕行 ${rt.detourFuel}%`:`预计耗油 ${rt.directFuel}%`);
+      if(tg.oreLeft>0)pts.push(`剩余矿脉 ${Math.round(tg.oreLeft)}`);else if(tg.trait)pts.push(tg.trait);
+      el.dm.textContent=pts.join(' · ');
+      const[et,ec]=tg.kind==='station'?['船坞换油 [Space]','hud-btn primary']:tg.kind==='beacon'?[done?'跃迁归航 [Space]':'信标待激活',done?'hud-btn gold':'hud-btn']:['采集晶矿 [Space]','hud-btn amber'];
+      el.bEx.textContent=et;el.bEx.className=ec;
     }
-    document.getElementById('win-new').addEventListener('click', () => handlers.onRestart(true));
-    document.getElementById('win-replay').addEventListener('click', () => handlers.onRestart(false));
+    el.bRf.disabled=ore<25||fuel>=100;
+    if(st.activeAnomalyEvent&&!st.activeAnomalyEvent.resolved){if(aId!==st.activeAnomalyEvent.id)openAnomalyChoice(st.activeAnomalyEvent,h.onChooseAnomaly);}else if(aId)closeAnomalyChoice();
+    renderLog(sv,ship);
   }
-
-  return {
-    updateHUD,
-    showBanner,
-    setPersistentBanner,
-    closeModal,
-    openCodexModal,
-    openPauseModal,
-    openFailureModal,
-    openVictoryModal,
-  };
-}
-
-function escapeHtml(str) {
-  return String(str)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+  return{update,updateHud:update,setBanner,setAudioMuted,openAnomalyChoice,closeAnomalyChoice,openCodexModal,openHandbookModal,openPauseModal,openVictoryModal,openFailureModal,closeModal,isModalOpen};
 }
