@@ -1,664 +1,110 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <link rel="icon" href="data:,">
-  <title>星尘远航 · STARDUST VOYAGE</title>
-  <style>
-    :root {
-      --bg-deep: #040914;
-      --panel-bg: rgba(8, 17, 34, 0.9);
-      --panel-border: rgba(94, 198, 228, 0.28);
-      --accent-cyan: #5ff5e0;
-      --accent-amber: #f6c25b;
-      --accent-danger: #ff6b6b;
-      --text-main: #edf6ff;
-      --text-muted: #93b3cc;
-      --font-sans: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
-    }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-
-    html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: var(--bg-deep);
-      color: var(--text-main);
-      font-family: var(--font-sans);
-      user-select: none;
-    }
-
-    /* Main Application Grid: Top HUD + Left Canvas Stage + Right Discovery Log */
-    #app-shell {
-      display: grid;
-      grid-template-rows: 62px 1fr;
-      grid-template-columns: 1fr 308px;
-      width: 100vw;
-      height: 100vh;
-    }
-
-    /* Top Resource HUD Bar */
-    #top-hud {
-      grid-column: 1 / -1;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 0 16px;
-      background: linear-gradient(180deg, rgba(10, 22, 44, 0.96), rgba(6, 14, 28, 0.94));
-      border-bottom: 1px solid var(--panel-border);
-      z-index: 20;
-    }
-
-    .brand-block {
-      display: flex;
-      align-items: baseline;
-      gap: 8px;
-      white-space: nowrap;
-    }
-
-    .brand-title {
-      font-size: 20px;
-      font-weight: 800;
-      letter-spacing: 1px;
-      color: var(--accent-cyan);
-      text-shadow: 0 0 12px rgba(95, 245, 224, 0.35);
-    }
-
-    .brand-sub {
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 1.5px;
-      color: var(--accent-amber);
-      opacity: 0.9;
-    }
-
-    .hud-metrics {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex: 1;
-      justify-content: center;
-    }
-
-    .metric-chip {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      padding: 6px 12px;
-      background: rgba(14, 30, 56, 0.85);
-      border: 1px solid rgba(114, 198, 230, 0.28);
-      border-radius: 8px;
-      min-width: 116px;
-    }
-
-    .metric-chip.fuel-chip { min-width: 158px; }
-    .metric-chip.mid { border-color: rgba(246, 194, 91, 0.65); }
-    .metric-chip.low {
-      border-color: rgba(255, 107, 107, 0.85);
-      background: rgba(66, 18, 28, 0.72);
-    }
-
-    .metric-label {
-      font-size: 11px;
-      font-weight: 700;
-      color: var(--text-muted);
-      letter-spacing: 0.6px;
-      display: block;
-      line-height: 1.1;
-    }
-
-    .metric-value {
-      font-size: 19px;
-      font-weight: 800;
-      font-variant-numeric: tabular-nums;
-      line-height: 1.15;
-    }
-
-    .val-fuel { color: var(--accent-cyan); }
-    .metric-chip.mid .val-fuel { color: var(--accent-amber); }
-    .metric-chip.low .val-fuel { color: var(--accent-danger); }
-    .val-ore { color: var(--accent-amber); }
-    .val-stardust { color: #7ef9e8; }
-    .val-codex { color: #ffe08a; }
-    .val-meta { color: #cfe6fa; font-size: 16px; }
-
-    .fuel-track {
-      width: 56px;
-      height: 8px;
-      border-radius: 4px;
-      background: rgba(255, 255, 255, 0.12);
-      overflow: hidden;
-    }
-
-    .fuel-fill {
-      height: 100%;
-      width: 100%;
-      background: linear-gradient(90deg, #3bd6c6, #5ff5e0);
-      transition: width 0.15s linear;
-    }
-
-    .metric-chip.mid .fuel-fill { background: linear-gradient(90deg, #e59a38, #f6c25b); }
-    .metric-chip.low .fuel-fill { background: linear-gradient(90deg, #e04646, #ff7b6b); }
-
-    .hud-buttons {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .hud-btn {
-      padding: 7px 11px;
-      border-radius: 7px;
-      border: 1px solid rgba(114, 198, 230, 0.35);
-      background: rgba(18, 40, 72, 0.85);
-      color: var(--text-main);
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
-    }
-
-    .hud-btn:hover {
-      background: rgba(32, 72, 118, 0.95);
-      border-color: var(--accent-cyan);
-    }
-
-    .hud-btn.muted {
-      color: var(--text-muted);
-      border-color: rgba(147, 179, 204, 0.25);
-    }
-
-    /* Interactive Space Chart Stage */
-    #canvas-stage {
-      position: relative;
-      overflow: hidden;
-      background: var(--bg-deep);
-    }
-
-    #space-canvas {
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
-
-    /* Status Callout Banner */
-    #status-banner {
-      position: absolute;
-      top: 14px;
-      left: 50%;
-      transform: translateX(-50%);
-      padding: 8px 18px;
-      border-radius: 999px;
-      background: rgba(7, 18, 36, 0.88);
-      border: 1px solid rgba(95, 245, 224, 0.55);
-      color: var(--accent-cyan);
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: 0.3px;
-      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.2s ease;
-      white-space: nowrap;
-      z-index: 12;
-    }
-
-    #status-banner.visible { opacity: 1; }
-    #status-banner[data-accent="gold"] {
-      border-color: rgba(246, 194, 91, 0.78);
-      color: #ffe08a;
-      background: rgba(28, 22, 10, 0.9);
-    }
-    #status-banner[data-accent="warn"] {
-      border-color: rgba(255, 107, 107, 0.78);
-      color: #ff9c9c;
-    }
-
-    /* Bottom-left Target Telemetry & Action Strip */
-    #target-dock {
-      position: absolute;
-      left: 14px;
-      bottom: 14px;
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      padding: 10px 14px;
-      background: var(--panel-bg);
-      border: 1px solid var(--panel-border);
-      border-radius: 10px;
-      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45);
-      z-index: 10;
-      max-width: calc(100% - 28px);
-    }
-
-    .target-info { min-width: 245px; }
-    #target-name {
-      font-size: 15px;
-      font-weight: 800;
-      color: var(--accent-cyan);
-    }
-    #target-meta {
-      font-size: 12px;
-      color: var(--accent-amber);
-      font-weight: 600;
-      margin-top: 2px;
-    }
-    #target-hint {
-      font-size: 12px;
-      color: var(--text-muted);
-      margin-top: 2px;
-    }
-
-    .dock-actions {
-      display: flex;
-      gap: 7px;
-      flex-wrap: wrap;
-    }
-
-    .action-btn {
-      padding: 8px 12px;
-      border-radius: 8px;
-      border: 1px solid rgba(95, 245, 224, 0.48);
-      background: linear-gradient(180deg, rgba(24, 72, 92, 0.92), rgba(14, 44, 62, 0.92));
-      color: #ecfffd;
-      font-size: 13px;
-      font-weight: 800;
-      cursor: pointer;
-    }
-
-    .action-btn:hover:not(:disabled) {
-      border-color: var(--accent-cyan);
-      background: linear-gradient(180deg, rgba(32, 98, 122, 0.96), rgba(18, 60, 82, 0.96));
-    }
-
-    .action-btn.amber {
-      border-color: rgba(246, 194, 91, 0.55);
-      background: linear-gradient(180deg, rgba(84, 58, 22, 0.92), rgba(52, 34, 12, 0.92));
-      color: #fff3d1;
-    }
-
-    .action-btn:disabled {
-      opacity: 0.42;
-      cursor: not-allowed;
-    }
-
-    /* Right Persistent Discovery Log Panel */
-    #log-panel {
-      display: flex;
-      flex-direction: column;
-      background: linear-gradient(180deg, rgba(9, 19, 38, 0.97), rgba(5, 11, 24, 0.98));
-      border-left: 1px solid var(--panel-border);
-      overflow: hidden;
-      z-index: 15;
-    }
-
-    .log-panel-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 14px;
-      border-bottom: 1px solid rgba(94, 198, 228, 0.22);
-      background: rgba(14, 30, 56, 0.6);
-    }
-
-    .log-panel-header h2 {
-      font-size: 15px;
-      font-weight: 800;
-      letter-spacing: 0.6px;
-      color: var(--accent-cyan);
-    }
-
-    #log-count {
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--accent-amber);
-    }
-
-    #log-list {
-      flex: 1;
-      overflow-y: auto;
-      padding: 10px 11px;
-      display: flex;
-      flex-direction: column;
-      gap: 9px;
-    }
-
-    .log-entry {
-      padding: 9px 11px;
-      border-radius: 8px;
-      background: rgba(13, 27, 50, 0.78);
-      border: 1px solid rgba(114, 184, 218, 0.22);
-      border-left: 3px solid rgba(114, 184, 218, 0.55);
-    }
-
-    .log-entry.is-highlight {
-      background: linear-gradient(135deg, rgba(18, 66, 78, 0.92), rgba(16, 36, 62, 0.92));
-      border-color: rgba(95, 245, 224, 0.78);
-      border-left: 4px solid var(--accent-cyan);
-      box-shadow: 0 0 18px rgba(95, 245, 224, 0.24);
-    }
-
-    .log-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 4px;
-    }
-
-    .log-badge {
-      font-size: 11px;
-      font-weight: 800;
-      padding: 2px 7px;
-      border-radius: 4px;
-      background: rgba(95, 245, 224, 0.16);
-      color: var(--accent-cyan);
-    }
-
-    .badge-采集, .badge-精炼, .badge-对接, .badge-贸易 {
-      background: rgba(246, 194, 91, 0.18);
-      color: var(--accent-amber);
-    }
-
-    .badge-信标, .badge-归航 {
-      background: rgba(255, 214, 102, 0.25);
-      color: #ffe28a;
-    }
-
-    .log-time {
-      font-size: 11px;
-      font-variant-numeric: tabular-nums;
-      color: var(--text-muted);
-      font-weight: 700;
-    }
-
-    .log-title {
-      font-size: 14px;
-      font-weight: 800;
-      color: #f4faff;
-      line-height: 1.3;
-    }
-
-    .log-detail {
-      font-size: 12px;
-      color: #b7d3e8;
-      line-height: 1.4;
-      margin-top: 3px;
-    }
-
-    .log-footer {
-      padding: 8px 12px;
-      border-top: 1px solid rgba(94, 198, 228, 0.18);
-      font-size: 11px;
-      color: var(--text-muted);
-      line-height: 1.45;
-      background: rgba(7, 15, 30, 0.88);
-    }
-
-    /* Hover Tooltip */
-    #hover-tooltip {
-      position: fixed;
-      pointer-events: none;
-      padding: 8px 12px;
-      border-radius: 8px;
-      background: rgba(6, 15, 30, 0.94);
-      border: 1px solid rgba(95, 245, 224, 0.55);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
-      opacity: 0;
-      transition: opacity 0.12s;
-      z-index: 30;
-    }
-    #hover-tooltip.visible { opacity: 1; }
-    .tt-name { font-size: 14px; font-weight: 800; color: var(--accent-cyan); }
-    .tt-name span { font-size: 12px; font-weight: 600; color: var(--accent-amber); margin-left: 4px; }
-    .tt-row { font-size: 12px; color: var(--text-main); margin-top: 3px; }
-    .tt-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
-
-    /* Modal Overlay (Codex, Pause, Victory, Failure) */
-    #modal-overlay {
-      position: fixed;
-      inset: 0;
-      background: rgba(3, 8, 18, 0.76);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      z-index: 40;
-      padding: 20px;
-    }
-    #modal-overlay.open { display: flex; }
-
-    #modal-content {
-      width: min(860px, 95vw);
-      max-height: 88vh;
-      overflow-y: auto;
-      background: linear-gradient(180deg, #0c1b34, #081326);
-      border: 1px solid rgba(95, 245, 224, 0.45);
-      border-radius: 14px;
-      padding: 22px 24px;
-      box-shadow: 0 18px 56px rgba(0, 0, 0, 0.65);
-    }
-
-    .modal-header {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 16px;
-      margin-bottom: 16px;
-    }
-    .modal-header h2 { font-size: 20px; color: var(--accent-cyan); }
-    .modal-header p { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
-
-    .codex-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 11px;
-    }
-
-    .codex-card {
-      display: flex;
-      align-items: flex-start;
-      gap: 12px;
-      padding: 12px;
-      border-radius: 10px;
-      background: rgba(12, 28, 54, 0.85);
-      border: 1px solid rgba(114, 198, 230, 0.22);
-      cursor: pointer;
-    }
-    .codex-card.scanned { border-color: rgba(95, 245, 224, 0.55); }
-    .codex-card:hover { background: rgba(20, 44, 78, 0.92); }
-    .codex-orb { width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0; margin-top: 2px; }
-    .codex-title { display: flex; align-items: baseline; gap: 6px; font-weight: 800; font-size: 15px; }
-    .codex-title small { color: var(--accent-amber); font-size: 12px; }
-    .codex-tag {
-      margin-left: auto;
-      font-style: normal;
-      font-size: 11px;
-      padding: 2px 6px;
-      border-radius: 4px;
-      background: rgba(95, 245, 224, 0.16);
-      color: var(--accent-cyan);
-    }
-    .codex-card.unscanned .codex-tag { background: rgba(255, 255, 255, 0.08); color: var(--text-muted); }
-    .codex-lore { font-size: 12px; color: #cde2f4; margin-top: 4px; line-height: 1.4; }
-    .codex-perk { font-size: 11px; color: var(--accent-amber); margin-top: 5px; font-weight: 700; }
-
-    .modal-center { text-align: center; padding: 8px 6px; }
-    .modal-center h2 { font-size: 24px; color: var(--accent-cyan); margin-top: 8px; }
-    .modal-sub { font-size: 14px; color: var(--text-muted); margin-top: 6px; }
-
-    .grade-badge {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 78px;
-      height: 78px;
-      border-radius: 50%;
-      font-size: 28px;
-      font-weight: 900;
-      margin: 0 auto 4px;
-    }
-    .grade-win {
-      background: radial-gradient(circle, rgba(246, 194, 91, 0.35), rgba(95, 245, 224, 0.16));
-      border: 3px solid var(--accent-amber);
-      color: #ffe599;
-    }
-    .grade-fail {
-      background: rgba(255, 107, 107, 0.18);
-      border: 3px solid var(--accent-danger);
-      color: #ff9c9c;
-      font-size: 22px;
-    }
-
-    .summary-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 10px;
-      margin: 18px 0;
-    }
-    .sum-card {
-      padding: 12px 10px;
-      border-radius: 10px;
-      background: rgba(14, 30, 58, 0.85);
-      border: 1px solid rgba(114, 198, 230, 0.25);
-    }
-    .sum-card span { display: block; font-size: 12px; color: var(--text-muted); }
-    .sum-card b { display: block; font-size: 20px; color: var(--text-main); margin-top: 4px; }
-    .sum-card small { display: block; font-size: 11px; color: var(--accent-amber); margin-top: 3px; }
-
-    .help-box {
-      text-align: left;
-      margin: 16px auto;
-      max-width: 520px;
-      padding: 14px 18px;
-      border-radius: 10px;
-      background: rgba(12, 26, 48, 0.85);
-      border: 1px solid rgba(114, 198, 230, 0.22);
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-      font-size: 13px;
-      color: #d3e7f8;
-    }
-
-    .modal-actions {
-      display: flex;
-      justify-content: center;
-      gap: 12px;
-      margin-top: 18px;
-    }
-
-    .btn-primary, .btn-secondary {
-      padding: 10px 20px;
-      border-radius: 8px;
-      font-size: 14px;
-      font-weight: 800;
-      cursor: pointer;
-    }
-    .btn-primary {
-      border: 1px solid var(--accent-cyan);
-      background: linear-gradient(180deg, #1b6f7c, #11475a);
-      color: #f0fffd;
-    }
-    .btn-secondary {
-      border: 1px solid rgba(147, 179, 204, 0.4);
-      background: rgba(20, 38, 66, 0.88);
-      color: var(--text-main);
-    }
-  </style>
-</head>
-<body>
-  <div id="app-shell">
-    <header id="top-hud">
-      <div class="brand-block">
-        <span class="brand-title">星尘远航</span>
-        <span class="brand-sub">STARDUST VOYAGE</span>
-      </div>
-
-      <div class="hud-metrics">
-        <div class="metric-chip fuel-chip" id="hud-fuel-chip">
-          <div>
-            <span class="metric-label">燃料 FUEL</span>
-            <div class="metric-value val-fuel" id="hud-fuel-val">100%</div>
-          </div>
-          <div class="fuel-track"><div class="fuel-fill" id="hud-fuel-bar"></div></div>
-        </div>
-
-        <div class="metric-chip">
-          <div>
-            <span class="metric-label">矿石 ORE</span>
-            <div class="metric-value val-ore" id="hud-ore-val">30</div>
-          </div>
-        </div>
-
-        <div class="metric-chip">
-          <div>
-            <span class="metric-label">星尘 DUST</span>
-            <div class="metric-value val-stardust" id="hud-stardust-val">50</div>
-          </div>
-        </div>
-
-        <div class="metric-chip">
-          <div>
-            <span class="metric-label">图鉴 CODEX</span>
-            <div class="metric-value val-codex" id="hud-codex-val">0 / 8</div>
-          </div>
-        </div>
-
-        <div class="metric-chip">
-          <div>
-            <span class="metric-label">航速 / 用时</span>
-            <div class="metric-value val-meta"><span id="hud-speed-val">0 m/s</span> · <span id="hud-time-val">00:00</span></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="hud-buttons">
-        <button class="hud-btn" id="btn-codex">图鉴 [M]</button>
-        <button class="hud-btn" id="btn-center">回中 [C]</button>
-        <button class="hud-btn" id="btn-mute">音效开</button>
-        <button class="hud-btn" id="btn-pause">暂停</button>
-      </div>
-    </header>
-
-    <main id="canvas-stage">
-      <canvas id="space-canvas"></canvas>
-      <div id="status-banner" data-accent="cyan"></div>
-
-      <section id="target-dock">
-        <div class="target-info">
-          <div id="target-name">白露 · 霜原行星</div>
-          <div id="target-meta">距离 0 AU | 预计耗油 0%</div>
-          <div id="target-hint">靠近后按 [E] 扫描，按 [Space] 采集矿石</div>
-        </div>
-        <div class="dock-actions">
-          <button class="action-btn" id="btn-scan">扫描 [E]</button>
-          <button class="action-btn amber" id="btn-mine">采集/对接 [Space]</button>
-          <button class="action-btn" id="btn-refine">矿石炼油 [F]</button>
-        </div>
-      </section>
-    </main>
-
-    <aside id="log-panel">
-      <div class="log-panel-header">
-        <h2>发现日志 · SURVEY LOG</h2>
-        <span id="log-count">1 条记录</span>
-      </div>
-      <div id="log-list"></div>
-      <div class="log-footer">
-        WASD 推进 · Shift 制动 · 滚轮缩放 · 拖拽星图<br>
-        点击天体设导航 · E 扫描 · Space 采集/对接 · M 图鉴
-      </div>
-    </aside>
-  </div>
-
-  <div id="hover-tooltip"></div>
-
-  <div id="modal-overlay">
-    <div id="modal-content"></div>
-  </div>
-
-  <script type="module" src="./src/main.js"></script>
-</body>
-</html>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><link rel="icon" href="data:,"/><title>星尘远航 · Stardust Voyage</title><style>
+:root{--bg:#060c1b;--bd:#72bae83d;--tx:#edf6ff;--sub:#9ec0dc;--cy:#5ef5e2;--am:#ffbe58;--co:#ff6e4e;--gd:#ffe07d;--sans:"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;--mono:ui-monospace,Menlo,Consolas,monospace}
+*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--tx);font-family:var(--sans);user-select:none}
+#app,#log-panel,#modal-dialog,.anomaly-choices,#log-list{display:flex;flex-direction:column}
+#app{width:100vw;height:100vh;overflow:hidden}
+#topbar{height:54px;flex:0 0 54px;gap:8px;padding:0 12px;background:linear-gradient(180deg,#0b162cf5,#070f1ff0);border-bottom:1px solid var(--bd);z-index:20}
+#topbar,.brand,.hud-chips,.top-actions,.dock-name-wrap,.anomaly-head,.codex-head,.log-card-top,.modal-header,.dock-top,#log-header,.choice-top,.chip{display:flex;align-items:center}
+#topbar,.anomaly-head,.dock-top,#log-header,.log-card-top,.modal-header,.codex-head{justify-content:space-between}
+.brand,.top-actions,#dock-badge,.log-card-time{flex-shrink:0}
+.brand{gap:9px}.brand-emblem{width:30px;height:30px;border-radius:9px;background:radial-gradient(circle at 35% 35%,#8efdf0,#1f74b8 65%,#0c2246);border:1px solid #80f8f08c;box-shadow:0 0 14px #54e8e659;display:grid;place-items:center;font-size:15px;color:#fff}
+.brand-title{font:800 15px/1.1 var(--sans);letter-spacing:.05em;color:#f4fbff}.brand-sub{font:700 9px var(--sans);letter-spacing:.11em;color:#79b8d8;margin-top:2px}
+.hud-chips{gap:6px;flex:1;justify-content:center;min-width:0}.chip{gap:6px;height:34px;padding:0 8px;border-radius:9px;background:#0e1c34c7;border:1px solid #6eb2e03d}
+.chip,.hud-btn,#status-banner,#dock-title,#dock-subtitle,#dock-badge,#dock-meta,.perk-chip,.log-card-title{white-space:nowrap}
+#status-banner,#dock-subtitle,#dock-meta,.log-card-title{overflow:hidden;text-overflow:ellipsis}
+.chip.fuel-warn{border-color:#ffb848b8;background:#2e1c0ac2}.chip.fuel-crit{border-color:#ff5c44d9;background:#360e0ed1}.chip.codex-done{border-color:#ffe07dc7;background:#2e220abf}
+.chip-label{font:700 10.5px var(--sans);color:var(--sub)}.chip-val{font:700 13px var(--mono);color:#f2faff}
+.chip-val.cyan{color:var(--cy)}.chip-val.amber{color:var(--am)}.chip-val.gold{color:var(--gd)}.chip-val.coral{color:#ff8e72}
+.fuel-track{width:58px;height:7px;border-radius:99px;background:#060e1ce0;border:1px solid #78bee840;overflow:hidden}
+.fuel-fill{height:100%;width:100%;border-radius:99px;background:linear-gradient(90deg,#3fdcb8,#6af8ea);transition:width .14s}
+.fuel-fill.warn{background:linear-gradient(90deg,#f09432,#ffd268)}.fuel-fill.crit{background:linear-gradient(90deg,#e84438,#ff865c)}
+.top-actions{gap:6px}.hud-btn{height:32px;padding:0 9px;border-radius:8px;border:1px solid #72b8e64d;background:#0f1f3ad1;color:#e4f4ff;font:600 12px var(--sans);cursor:pointer}
+.hud-btn:hover:not(:disabled){background:#1c3862eb;border-color:#70f0e8a6}.hud-btn:disabled{opacity:.42;cursor:not-allowed}
+.hud-btn.active{background:#144a56eb;border-color:var(--cy);color:#d6fff9;box-shadow:0 0 12px #5ef5e242}
+.hud-btn.primary{background:linear-gradient(135deg,#1a5e72f0,#124260f0);border-color:#5ef5e2ad;color:#e4fffb}
+.hud-btn.amber{background:linear-gradient(135deg,#663a10eb,#4a260ceb);border-color:#ffc25cad;color:#ffebc2}
+.hud-btn.gold{background:linear-gradient(135deg,#7c5810f2,#56380cf2);border-color:#ffe280d9;color:#fff6cf}
+#main-grid{flex:1;display:flex;min-height:0;overflow:hidden}
+#canvas-stage{position:relative;flex:1;min-width:0;height:100%;overflow:hidden;background:#040815}#game-canvas{width:100%;height:100%;display:block}
+#status-banner{position:absolute;top:12px;left:50%;transform:translateX(-50%);max-width:min(720px,calc(100% - 36px));padding:7px 16px;border-radius:99px;background:#071122d6;border:1px solid #66dcf273;box-shadow:0 6px 22px #0208148c;color:#e6f8ff;font:700 12.5px var(--sans);pointer-events:none;z-index:8}
+#status-banner.tone-warn{background:#26100ce6;border-color:#ff7c44c7;color:#ffd8be}#status-banner.tone-gold{background:#2a1e08e6;border-color:#ffde7ad6;color:#fff2be}#status-banner.tone-cyan{background:#081c26e0;border-color:#5ef5e2b8;color:#d6fff8}
+#anomaly-choice-card{position:absolute;left:18px;top:58px;width:348px;padding:13px 14px 14px;border-radius:14px;background:#081122e8;border:1px solid #ffb24eb8;box-shadow:0 12px 34px #020814b8,0 0 24px #ff8e3629;backdrop-filter:blur(8px);z-index:12}
+.hidden,#perk-strip.empty{display:none!important}
+.anomaly-head{gap:6px;margin-bottom:6px}.anomaly-tag{padding:2px 8px;border-radius:99px;font:800 10.5px var(--sans);background:#ff923638;border:1px solid #ffb24ea6;color:#ffd79a}
+.anomaly-hotkey{font:11px var(--mono);color:var(--sub)}.anomaly-title{font:800 15px/1.3 var(--sans);color:#fff5e2;margin-bottom:5px}
+.anomaly-summary{font:12px/1.48 var(--sans);color:#c2d8ec;margin-bottom:10px}.anomaly-choices{gap:8px}
+.choice-btn{width:100%;text-align:left;padding:9px 11px;border-radius:10px;border:1px solid #72c6ee61;background:#0f1e38db;color:#f0f8ff;cursor:pointer;font-family:var(--sans)}
+.choice-btn.accent-amber{border-color:#ffba4ea8;background:linear-gradient(135deg,#40260cd6,#1a1418e0)}.choice-btn.accent-cyan{border-color:#5ef5e2a3;background:linear-gradient(135deg,#0c3644d6,#0c1a2ee0)}.choice-btn:hover{filter:brightness(1.12)}
+.choice-top{gap:7px;font:700 12.5px var(--sans);margin-bottom:3px}.choice-key{display:inline-grid;place-items:center;min-width:22px;height:20px;padding:0 5px;border-radius:5px;font:800 11px var(--mono);background:#fff2;border:1px solid #fff4}
+.choice-hint{font:11.2px/1.35 var(--sans);color:#b8ddf0;padding-left:29px}.choice-btn.accent-amber .choice-hint{color:#ffdca4}
+#target-dock{position:absolute;left:16px;bottom:16px;width:458px;max-width:calc(100% - 204px);padding:11px 13px;border-radius:13px;background:#081122e0;border:1px solid #68beec5c;box-shadow:0 10px 28px #020816a3;backdrop-filter:blur(7px);z-index:9}
+.dock-top{gap:6px;margin-bottom:4px}.dock-name-wrap{align-items:baseline;gap:7px;min-width:0}#dock-title{font:800 14.5px var(--sans);color:#f4fbff}#dock-subtitle{font-size:11.5px;color:var(--sub)}
+#dock-badge{font:700 10.5px var(--sans);padding:2px 8px;border-radius:99px;background:#5ef5e224;border:1px solid #5ef5e273;color:#a6fff4}
+#dock-badge.warn{background:#ff703e33;border-color:#ff8648b8;color:#ffd2b4}#dock-badge.gold{background:#ffda7038;border-color:#ffe07ec7;color:#fff2be}
+#dock-meta{font-size:11.5px;color:#b2d4ec;margin-bottom:9px}.dock-actions{display:grid;grid-template-columns:.88fr 1.24fr 1.04fr 1.04fr;gap:6px}.dock-actions .hud-btn{height:31px;padding:0 5px;font-size:11.3px}
+#log-panel{width:312px;flex:0 0 312px;height:100%;background:linear-gradient(180deg,#091326f7,#060d1bfa);border-left:1px solid var(--bd);z-index:15}
+#log-header{flex:0 0 auto;padding:11px 13px 9px;border-bottom:1px solid #72b8e82e}.log-heading{font:800 14px var(--sans);letter-spacing:.04em;color:#eef8ff}
+#log-progress-pill{font:700 11px var(--mono);padding:2px 8px;border-radius:99px;background:#5ef5e224;border:1px solid #5ef5e26b;color:#9afef2}
+#perk-strip{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:5px;padding:7px 12px;border-bottom:1px solid #72b8e824;background:#0a182e8f}
+.perk-chip{font:600 10.5px var(--sans);padding:2px 7px;border-radius:6px;background:#2a86a83d;border:1px solid #62e2ee5c;color:#baf6ff}
+#log-list{flex:1 1 auto;min-height:0;padding:9px 11px;gap:7px;overflow:hidden}#log-list.expanded{overflow-y:auto}
+.log-card{flex:0 0 auto;padding:8px 10px;border-radius:10px;background:#0f1e38b8;border:1px solid #70b2e038;border-left:3px solid #5bc8f5}
+.log-card.latest{background:#112a44e0;border-color:#5ef5e285;border-left-color:var(--cy);box-shadow:0 4px 14px #0a2a3e61}
+.log-card.tone-warn{border-left-color:var(--co);background:#2a1416b8}.log-card.tone-gold{border-left-color:var(--gd);background:#2a210ec2}.log-card.tone-amber{border-left-color:var(--am)}
+.log-card-top{gap:6px;margin-bottom:3px}.log-card-title{font:700 12.2px var(--sans);color:#f0f9ff}.log-card-time{font:10.5px var(--mono);color:#82a7c7}
+.log-card-detail{font:11.4px/1.4 var(--sans);color:#b4d2ea;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#log-more-pill{flex:0 0 auto;margin:0 11px 6px;padding:5px 10px;border-radius:99px;border:1px solid #6eb6e847;background:#0e1e38b8;color:#9fd0ec;font:600 11px var(--sans);cursor:pointer}
+#hotkey-footer{flex:0 0 auto;padding:9px 12px 10px;border-top:1px solid #72b8e833;background:#070f1ef0;font:12px/1.72 var(--sans);color:#bdd8ee}
+#hotkey-footer kbd{display:inline-block;padding:0 5px;margin-right:2px;border-radius:4px;font:700 11px var(--mono);color:#e8faff;background:#22446cd9;border:1px solid #74cef270}
+#modal-overlay{position:fixed;inset:0;background:#030814bd;backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:24px;z-index:40}
+#modal-dialog{width:min(860px,94vw);max-height:86vh;border-radius:16px;background:linear-gradient(180deg,#0c1830fa,#070f20fa);border:1px solid #6cd4f273;box-shadow:0 22px 58px #000b;overflow:hidden}
+.modal-header{padding:14px 18px;border-bottom:1px solid #72baea38}.modal-title{font:800 17px var(--sans);color:#f4fbff}
+.modal-body{padding:16px 18px;overflow-y:auto;font:13px/1.55 var(--sans);color:#cbe2f5}.m-tip{margin:8px 0 10px;color:#a8c8e2}.mono-cy{color:#7cf8eb;font-family:var(--mono)}
+.modal-footer{display:flex;justify-content:flex-end;gap:10px;padding:12px 18px;border-top:1px solid #72baea33;background:#060d1ca6}
+.codex-grid,.handbook-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.codex-card,.handbook-sec{border-radius:12px;background:#0e1c34c7;border:1px solid #6eb6e838}
+.codex-card{display:flex;gap:12px;padding:11px 12px;cursor:pointer}.codex-card:hover{border-color:var(--cy);background:#122848e6}.codex-card.scanned{border-color:#5ef5e28a}
+.planet-orb{width:44px;height:44px;border-radius:50%;flex:0 0 44px;margin-top:2px;box-shadow:inset -6px -6px 12px #020816b3}
+.codex-info{min-width:0;flex:1}.codex-head{gap:6px;margin-bottom:3px}.codex-name{font:800 14px var(--sans);color:#f4fbff}.codex-sub{font:500 11.5px var(--sans);color:#9cc2df}
+.codex-state{font:700 10.5px var(--sans);padding:1px 7px;border-radius:99px;background:#6c98c033;color:#a8c6de}.codex-card.scanned .codex-state{background:#5ef5e22e;color:#96fff0}
+.codex-lore{font-size:11.8px;color:#b4d2ea;margin-bottom:4px}.codex-perk{font:600 11.2px var(--sans);color:var(--cy)}
+.handbook-sec{padding:12px 13px}.handbook-sec h3{font-size:14px;color:#84f8ea;margin-bottom:6px}.handbook-sec p,.handbook-sec li{font:12.2px/1.55 var(--sans);color:#c4ddf2}.handbook-sec ul{padding-left:16px}
+.summary-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+.stat-box{padding:11px;border-radius:11px;background:#0f1f3ad6;border:1px solid #72bcec47;text-align:center}
+.stat-num{font:800 20px var(--mono);color:var(--gd)}.stat-lbl{font-size:11.5px;color:var(--sub);margin-top:3px}
+</style></head><body><div id="app">
+<header id="topbar">
+<div class="brand"><div class="brand-emblem">✦</div><div><div class="brand-title">星尘远航</div><div class="brand-sub">STARDUST VOYAGE</div></div></div>
+<div class="hud-chips">
+<div class="chip" id="chip-fuel"><span class="chip-label">燃料 FUEL</span><div class="fuel-track"><div class="fuel-fill" id="fuel-fill"></div></div><span class="chip-val cyan" id="val-fuel">100%</span></div>
+<div class="chip"><span class="chip-label">矿石 ORE</span><span class="chip-val amber" id="val-ore">35</span></div>
+<div class="chip"><span class="chip-label">星尘 DUST</span><span class="chip-val cyan" id="val-stardust">50</span></div>
+<div class="chip" id="chip-codex"><span class="chip-label">图鉴 CODEX</span><span class="chip-val" id="val-codex">0/8</span></div>
+<div class="chip"><span class="chip-label">航速 / 用时</span><span class="chip-val" id="val-speed-time">0 m/s · 00:00</span></div>
+</div>
+<div class="top-actions"><button class="hud-btn" id="btn-codex">图鉴 [M]</button><button class="hud-btn" id="btn-handbook">手册 [H]</button><button class="hud-btn" id="btn-closeup">近轨 [V]</button><button class="hud-btn" id="btn-center">回中 [C]</button><button class="hud-btn" id="btn-audio">音效开</button><button class="hud-btn" id="btn-pause">暂停</button></div>
+</header>
+<div id="main-grid">
+<section id="canvas-stage">
+<canvas id="game-canvas"></canvas>
+<div id="status-banner" class="tone-cyan">星澜号就绪 · 探索晨曦星域并集齐 8/8《星尘图鉴》</div>
+<aside id="anomaly-choice-card" class="hidden">
+<div class="anomaly-head"><span class="anomaly-tag" id="anomaly-tag">高危抉择事件</span><span class="anomaly-hotkey">按 [1] / [2] 快速抉择</span></div>
+<div class="anomaly-title" id="anomaly-title">发现异常信号</div><div class="anomaly-summary" id="anomaly-summary"></div><div class="anomaly-choices" id="anomaly-choices"></div>
+</aside>
+<div id="target-dock">
+<div class="dock-top"><div class="dock-name-wrap"><span id="dock-title">未选定星体</span><span id="dock-subtitle">点击星图天体规划航线</span></div><span id="dock-badge">待命</span></div>
+<div id="dock-meta">靠近星体后可深度扫描、开采晶矿或切入近轨地表特写视图</div>
+<div class="dock-actions"><button class="hud-btn primary" id="btn-scan">扫描 [E]</button><button class="hud-btn amber" id="btn-extract">采集 [Space]</button><button class="hud-btn" id="btn-dock-closeup">近轨特写 [V]</button><button class="hud-btn" id="btn-refine">矿石炼油 [F]</button></div>
+</div>
+</section>
+<aside id="log-panel">
+<div id="log-header"><span class="log-heading">发现日志 · LOG</span><span id="log-progress-pill">0 / 8</span></div>
+<div id="perk-strip" class="empty"></div><div id="log-list"></div><button id="log-more-pill" class="hidden" type="button"></button>
+<div id="hotkey-footer"><div><kbd>WASD</kbd>推进转向 · <kbd>Shift</kbd>逆推制动</div><div><kbd>E</kbd>深度扫描 · <kbd>Space</kbd>采集/对接 · <kbd>V</kbd>近轨视图</div><div><kbd>F</kbd>矿石炼油 · <kbd>M</kbd>图鉴 · <kbd>H</kbd>手册 · <kbd>1/2</kbd>抉择</div></div>
+</aside>
+</div>
+</div>
+<div id="modal-overlay" class="hidden"><div id="modal-dialog"><div class="modal-header"><div class="modal-title" id="modal-title"></div><button class="hud-btn" id="modal-close">关闭 [Esc]</button></div><div class="modal-body" id="modal-body"></div><div class="modal-footer" id="modal-footer"></div></div></div>
+<script type="module" src="./src/main.js"></script>
+</body></html>
