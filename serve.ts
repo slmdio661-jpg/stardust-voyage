@@ -1,9 +1,16 @@
-import { createReadStream, lstatSync, realpathSync } from 'node:fs';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const MIME_TYPES: Record<string, string> = {
+const HOST = '127.0.0.1';
+const DEFAULT_PORT = 8080;
+
+const MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
@@ -13,205 +20,298 @@ const MIME_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
   '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
   '.wasm': 'application/wasm',
   '.txt': 'text/plain; charset=utf-8',
 };
 
-const DEFAULT_HOST = '127.0.0.1';
-const DEFAULT_PORT = 8080;
-
-function parsePortValue(raw: string, source: string): number {
+function parsePortNumber(raw: string, source: string): number {
   const trimmed = raw.trim();
   if (!/^\d+$/.test(trimmed)) {
-    throw new Error(`Invalid port from ${source}: "${raw}" (must be an integer 1..65535)`);
+    throw new Error(`Invalid port from ${source}: "${raw}"`);
   }
   const value = Number.parseInt(trimmed, 10);
-  if (!Number.isSafeInteger(value) || value < 1 || value > 65535) {
-    throw new Error(`Port out of range from ${source}: ${value} (must be 1..65535)`);
+  if (!Number.isSafeInteger(value) || value < 0 || value > 65535) {
+    throw new Error(`Port out of range (0-65535) from ${source}: ${raw}`);
   }
   return value;
 }
 
-function parseCliPort(argv: readonly string[], envPort: string | undefined): number {
-  let explicitPort: number | null = null;
+function resolvePort(argv: readonly string[], env: NodeJS.ProcessEnv): number {
+  let cliPort: number | null = null;
 
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    if (arg === '--port' || arg === '-p') {
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i]!;
+
+    if (token === '--help' || token === '-h') {
+      process.stdout.write(
+        'Usage: node serve.ts [--port N | --port=N | -p N | -p=N | N]\n',
+      );
+      process.exit(0);
+    }
+
+    if (token === '--port' || token === '-p') {
       const next = argv[i + 1];
       if (next === undefined) {
-        throw new Error(`Missing value after ${arg}`);
+        throw new Error(`Missing value after ${token}`);
       }
-      explicitPort = parsePortValue(next, arg);
-      i++;
+      cliPort = parsePortNumber(next, token);
+      i += 1;
       continue;
     }
-    if (arg.startsWith('--port=')) {
-      explicitPort = parsePortValue(arg.slice('--port='.length), '--port');
+
+    if (token.startsWith('--port=')) {
+      cliPort = parsePortNumber(token.slice('--port='.length), '--port');
       continue;
     }
-    if (arg.startsWith('-p=')) {
-      explicitPort = parsePortValue(arg.slice('-p='.length), '-p');
+
+    if (token.startsWith('-p=')) {
+      cliPort = parsePortNumber(token.slice('-p='.length), '-p');
       continue;
     }
-    if (!arg.startsWith('-') && /^\d+$/.test(arg)) {
-      explicitPort = parsePortValue(arg, 'positional argument');
+
+    if (!token.startsWith('-') && cliPort === null) {
+      cliPort = parsePortNumber(token, 'positional argument');
+      continue;
     }
+
+    throw new Error(`Unrecognized argument: ${token}`);
   }
 
-  if (explicitPort !== null) {
-    return explicitPort;
+  if (cliPort !== null) {
+    return cliPort;
   }
-  if (typeof envPort === 'string' && envPort.trim().length > 0) {
-    return parsePortValue(envPort, 'PORT');
+
+  if (env.PORT && env.PORT.trim().length > 0) {
+    return parsePortNumber(env.PORT, 'PORT');
   }
+
   return DEFAULT_PORT;
 }
 
-function isInsideRoot(rootDir: string, candidatePath: string): boolean {
-  const rel = relative(rootDir, candidatePath);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+function isWithinRoot(candidatePath: string, rootPath: string): boolean {
+  return candidatePath === rootPath || candidatePath.startsWith(`${rootPath}${sep}`);
 }
 
-function sendPlain(res: ServerResponse, status: number, body: string): void {
-  res.writeHead(status, {
+function sendPlain(
+  res: ServerResponse,
+  statusCode: number,
+  body: string,
+  method: string,
+  extraHeaders?: Record<string, string>,
+): void {
+  const payload = Buffer.from(body, 'utf8');
+  res.writeHead(statusCode, {
     'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': String(payload.byteLength),
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    ...extraHeaders,
   });
-  res.end(body);
+  if (method === 'HEAD') {
+    res.end();
+  } else {
+    res.end(payload);
+  }
 }
 
-function handleRequest(gameRoot: string, req: IncomingMessage, res: ServerResponse): void {
-  const method = req.method ?? 'GET';
-  if (method !== 'GET' && method !== 'HEAD') {
-    res.writeHead(405, {
-      Allow: 'GET, HEAD',
-      'Cache-Control': 'no-store',
-      'Content-Type': 'text/plain; charset=utf-8',
-    });
-    res.end('Method Not Allowed\n');
-    return;
+function resolveStaticFile(
+  rawUrl: string,
+  gameRootReal: string,
+): { status: 200; filePath: string } | { status: 400 | 403 | 404; message: string } {
+  // Inspect the raw request-target path before WHATWG URL normalization collapses "..".
+  const rawPathPart = rawUrl.split(/[?#]/, 1)[0] ?? '/';
+  if (!rawPathPart.startsWith('/') || rawPathPart.startsWith('//')) {
+    return { status: 400, message: 'Bad Request' };
+  }
+  let rawDecoded: string;
+  try {
+    rawDecoded = decodeURIComponent(rawPathPart);
+  } catch {
+    return { status: 400, message: 'Bad Request' };
+  }
+
+  if (rawDecoded.includes('\0')) {
+    return { status: 400, message: 'Bad Request' };
+  }
+
+  // Reject Windows separators and any parent-directory traversal segments early.
+  if (rawDecoded.includes('\\') || rawDecoded.split('/').includes('..')) {
+    return { status: 403, message: 'Forbidden' };
   }
 
   let pathname: string;
   try {
-    const rawUrl = req.url ?? '/';
-    const rawPathOnly = rawUrl.split(/[?#]/, 1)[0] ?? '/';
-    const decodedRaw = decodeURIComponent(rawPathOnly);
-    if (decodedRaw.includes('\0') || decodedRaw.includes('\\')) {
-      sendPlain(res, 403, 'Forbidden\n');
-      return;
+    const parsed = new URL(rawUrl, `http://${HOST}`);
+    if (parsed.origin !== `http://${HOST}`) {
+      return { status: 400, message: 'Bad Request' };
     }
-    if (decodedRaw.split('/').some((seg) => seg === '..')) {
-      sendPlain(res, 403, 'Forbidden\n');
-      return;
-    }
-    const parsedUrl = new URL(rawUrl, `http://${DEFAULT_HOST}`);
-    pathname = decodeURIComponent(parsedUrl.pathname);
+    pathname = decodeURIComponent(parsed.pathname);
   } catch {
-    sendPlain(res, 400, 'Bad Request\n');
-    return;
+    return { status: 400, message: 'Bad Request' };
   }
 
-  const normalizedRel = pathname.replace(/^\/+/, '');
-  const targetRel = normalizedRel === '' || pathname.endsWith('/')
-    ? join(normalizedRel, 'index.html')
-    : normalizedRel;
-
-  const resolvedPath = resolve(gameRoot, targetRel);
-  if (!isInsideRoot(gameRoot, resolvedPath)) {
-    sendPlain(res, 403, 'Forbidden\n');
-    return;
+  if (pathname.includes('\0')) {
+    return { status: 400, message: 'Bad Request' };
   }
 
-  let stat;
+  if (pathname.includes('\\')) {
+    return { status: 403, message: 'Forbidden' };
+  }
+
+  const rawSegments = pathname.split('/');
+  const cleanSegments: string[] = [];
+  for (const seg of rawSegments) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      return { status: 403, message: 'Forbidden' };
+    }
+    cleanSegments.push(seg);
+  }
+
+  const relativePath =
+    cleanSegments.length === 0 || pathname.endsWith('/')
+      ? join(...cleanSegments, 'index.html')
+      : join(...cleanSegments);
+
+  let candidate = resolve(gameRootReal, relativePath);
+  if (!isWithinRoot(candidate, gameRootReal)) {
+    return { status: 403, message: 'Forbidden' };
+  }
+
+  let st;
   try {
-    stat = lstatSync(resolvedPath);
+    st = statSync(candidate);
   } catch {
-    sendPlain(res, 404, 'Not Found\n');
-    return;
+    return { status: 404, message: 'Not Found' };
   }
 
-  let filePath = resolvedPath;
-  if (stat.isDirectory()) {
-    filePath = join(resolvedPath, 'index.html');
+  if (st.isDirectory()) {
+    candidate = join(candidate, 'index.html');
     try {
-      stat = lstatSync(filePath);
+      st = statSync(candidate);
     } catch {
-      sendPlain(res, 404, 'Not Found\n');
-      return;
+      return { status: 404, message: 'Not Found' };
     }
   }
 
-  if (!stat.isFile()) {
-    sendPlain(res, 403, 'Forbidden\n');
-    return;
+  if (!st.isFile()) {
+    return { status: 404, message: 'Not Found' };
   }
 
-  let realFile: string;
+  let realTarget: string;
   try {
-    realFile = realpathSync(filePath);
+    realTarget = realpathSync(candidate);
   } catch {
-    sendPlain(res, 404, 'Not Found\n');
-    return;
-  }
-  if (!isInsideRoot(gameRoot, realFile)) {
-    sendPlain(res, 403, 'Forbidden\n');
-    return;
+    return { status: 404, message: 'Not Found' };
   }
 
-  const ext = extname(realFile).toLowerCase();
-  const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
-
-  res.writeHead(200, {
-    'Content-Type': contentType,
-    'Content-Length': String(stat.size),
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-  });
-
-  if (method === 'HEAD') {
-    res.end();
-    return;
+  if (!isWithinRoot(realTarget, gameRootReal)) {
+    return { status: 403, message: 'Forbidden' };
   }
 
-  const stream = createReadStream(realFile);
-  stream.on('error', () => {
-    if (!res.headersSent) {
-      sendPlain(res, 500, 'Internal Server Error\n');
-    } else {
-      res.destroy();
-    }
-  });
-  stream.pipe(res);
+  return { status: 200, filePath: realTarget };
 }
 
-function main(): void {
-  const port = parseCliPort(process.argv.slice(2), process.env.PORT);
+function startServer(): void {
+  const port = resolvePort(process.argv.slice(2), process.env);
   const repoRoot = dirname(fileURLToPath(import.meta.url));
-  const gameRoot = realpathSync(join(repoRoot, 'game'));
+  let gameRootReal: string;
+  try {
+    gameRootReal = realpathSync(join(repoRoot, 'game'));
+    if (!statSync(gameRootReal).isDirectory()) {
+      throw new Error('game/ is not a directory');
+    }
+  } catch (err) {
+    throw new Error(
+      `Unable to serve static game directory: ${(err as Error).message}`,
+    );
+  }
 
-  const server = createServer((req, res) => {
-    handleRequest(gameRoot, req, res);
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const method = req.method ?? 'GET';
+    if (method !== 'GET' && method !== 'HEAD') {
+      sendPlain(res, 405, 'Method Not Allowed', method, { Allow: 'GET, HEAD' });
+      return;
+    }
+
+    const resolved = resolveStaticFile(req.url ?? '/', gameRootReal);
+    if (resolved.status !== 200) {
+      sendPlain(res, resolved.status, resolved.message, method);
+      return;
+    }
+
+    let content: Buffer;
+    try {
+      content = readFileSync(resolved.filePath);
+    } catch {
+      sendPlain(res, 500, 'Internal Server Error', method);
+      return;
+    }
+
+    const mime =
+      MIME_BY_EXT[extname(resolved.filePath).toLowerCase()] ??
+      'application/octet-stream';
+
+    res.writeHead(200, {
+      'Content-Type': mime,
+      'Content-Length': String(content.byteLength),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    });
+
+    if (method === 'HEAD') {
+      res.end();
+    } else {
+      res.end(content);
+    }
   });
 
-  server.listen(port, DEFAULT_HOST, () => {
-    process.stdout.write(`Serving game/ at http://${DEFAULT_HOST}:${port}/\n`);
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      process.stderr.write(`Port ${port} is already in use on ${HOST}\n`);
+    } else {
+      process.stderr.write(`Server error: ${err.message}\n`);
+    }
+    process.exit(1);
   });
 
-  const shutdown = (): void => {
-    server.close(() => process.exit(0));
+  server.listen(port, HOST, () => {
+    const addr = server.address();
+    const activePort = typeof addr === 'object' && addr !== null ? addr.port : port;
+    process.stdout.write(`Stardust Voyage static server listening at http://${HOST}:${activePort}/\n`);
+  });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string): void => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    process.stdout.write(`Received ${signal}, shutting down...\n`);
+    server.closeIdleConnections?.();
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => {
+      server.closeAllConnections?.();
+      process.exit(0);
+    }, 1500).unref();
   };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
 try {
-  main();
+  startServer();
 } catch (err) {
-  const message = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`serve.ts error: ${message}\n`);
+  process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
   process.exit(1);
 }

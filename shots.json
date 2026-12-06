@@ -1,6 +1,18 @@
 [
-  { "name": "1-cover.jpg", "query": "?shot=cover&seed=7" },
-  { "name": "2-hazard.jpg", "query": "?shot=hazard&seed=7" },
-  { "name": "3-closeup.jpg", "query": "?shot=closeup&seed=7" },
-  { "name": "4-beacon.jpg", "query": "?shot=beacon&seed=7" }
+  {
+    "name": "1-cover.jpg",
+    "query": "?shot=cover&seed=7"
+  },
+  {
+    "name": "2-hazard.jpg",
+    "query": "?shot=hazard&seed=7"
+  },
+  {
+    "name": "3-codex.jpg",
+    "query": "?shot=codex&seed=7"
+  },
+  {
+    "name": "4-victory.jpg",
+    "query": "?shot=victory&seed=7"
+  }
 ]
