@@ -1,110 +1,1667 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><link rel="icon" href="data:,"/><title>星尘远航 · Stardust Voyage</title><style>
-:root{--bg:#060c1b;--bd:#72bae83d;--tx:#edf6ff;--sub:#9ec0dc;--cy:#5ef5e2;--am:#ffbe58;--co:#ff6e4e;--gd:#ffe07d;--sans:"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;--mono:ui-monospace,Menlo,Consolas,monospace}
-*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--tx);font-family:var(--sans);user-select:none}
-#app,#log-panel,#modal-dialog,.anomaly-choices,#log-list{display:flex;flex-direction:column}
-#app{width:100vw;height:100vh;overflow:hidden}
-#topbar{height:54px;flex:0 0 54px;gap:8px;padding:0 12px;background:linear-gradient(180deg,#0b162cf5,#070f1ff0);border-bottom:1px solid var(--bd);z-index:20}
-#topbar,.brand,.hud-chips,.top-actions,.dock-name-wrap,.anomaly-head,.codex-head,.log-card-top,.modal-header,.dock-top,#log-header,.choice-top,.chip{display:flex;align-items:center}
-#topbar,.anomaly-head,.dock-top,#log-header,.log-card-top,.modal-header,.codex-head{justify-content:space-between}
-.brand,.top-actions,#dock-badge,.log-card-time{flex-shrink:0}
-.brand{gap:9px}.brand-emblem{width:30px;height:30px;border-radius:9px;background:radial-gradient(circle at 35% 35%,#8efdf0,#1f74b8 65%,#0c2246);border:1px solid #80f8f08c;box-shadow:0 0 14px #54e8e659;display:grid;place-items:center;font-size:15px;color:#fff}
-.brand-title{font:800 15px/1.1 var(--sans);letter-spacing:.05em;color:#f4fbff}.brand-sub{font:700 9px var(--sans);letter-spacing:.11em;color:#79b8d8;margin-top:2px}
-.hud-chips{gap:6px;flex:1;justify-content:center;min-width:0}.chip{gap:6px;height:34px;padding:0 8px;border-radius:9px;background:#0e1c34c7;border:1px solid #6eb2e03d}
-.chip,.hud-btn,#status-banner,#dock-title,#dock-subtitle,#dock-badge,#dock-meta,.perk-chip,.log-card-title{white-space:nowrap}
-#status-banner,#dock-subtitle,#dock-meta,.log-card-title{overflow:hidden;text-overflow:ellipsis}
-.chip.fuel-warn{border-color:#ffb848b8;background:#2e1c0ac2}.chip.fuel-crit{border-color:#ff5c44d9;background:#360e0ed1}.chip.codex-done{border-color:#ffe07dc7;background:#2e220abf}
-.chip-label{font:700 10.5px var(--sans);color:var(--sub)}.chip-val{font:700 13px var(--mono);color:#f2faff}
-.chip-val.cyan{color:var(--cy)}.chip-val.amber{color:var(--am)}.chip-val.gold{color:var(--gd)}.chip-val.coral{color:#ff8e72}
-.fuel-track{width:58px;height:7px;border-radius:99px;background:#060e1ce0;border:1px solid #78bee840;overflow:hidden}
-.fuel-fill{height:100%;width:100%;border-radius:99px;background:linear-gradient(90deg,#3fdcb8,#6af8ea);transition:width .14s}
-.fuel-fill.warn{background:linear-gradient(90deg,#f09432,#ffd268)}.fuel-fill.crit{background:linear-gradient(90deg,#e84438,#ff865c)}
-.top-actions{gap:6px}.hud-btn{height:32px;padding:0 9px;border-radius:8px;border:1px solid #72b8e64d;background:#0f1f3ad1;color:#e4f4ff;font:600 12px var(--sans);cursor:pointer}
-.hud-btn:hover:not(:disabled){background:#1c3862eb;border-color:#70f0e8a6}.hud-btn:disabled{opacity:.42;cursor:not-allowed}
-.hud-btn.active{background:#144a56eb;border-color:var(--cy);color:#d6fff9;box-shadow:0 0 12px #5ef5e242}
-.hud-btn.primary{background:linear-gradient(135deg,#1a5e72f0,#124260f0);border-color:#5ef5e2ad;color:#e4fffb}
-.hud-btn.amber{background:linear-gradient(135deg,#663a10eb,#4a260ceb);border-color:#ffc25cad;color:#ffebc2}
-.hud-btn.gold{background:linear-gradient(135deg,#7c5810f2,#56380cf2);border-color:#ffe280d9;color:#fff6cf}
-#main-grid{flex:1;display:flex;min-height:0;overflow:hidden}
-#canvas-stage{position:relative;flex:1;min-width:0;height:100%;overflow:hidden;background:#040815}#game-canvas{width:100%;height:100%;display:block}
-#status-banner{position:absolute;top:12px;left:50%;transform:translateX(-50%);max-width:min(720px,calc(100% - 36px));padding:7px 16px;border-radius:99px;background:#071122d6;border:1px solid #66dcf273;box-shadow:0 6px 22px #0208148c;color:#e6f8ff;font:700 12.5px var(--sans);pointer-events:none;z-index:8}
-#status-banner.tone-warn{background:#26100ce6;border-color:#ff7c44c7;color:#ffd8be}#status-banner.tone-gold{background:#2a1e08e6;border-color:#ffde7ad6;color:#fff2be}#status-banner.tone-cyan{background:#081c26e0;border-color:#5ef5e2b8;color:#d6fff8}
-#anomaly-choice-card{position:absolute;left:18px;top:58px;width:348px;padding:13px 14px 14px;border-radius:14px;background:#081122e8;border:1px solid #ffb24eb8;box-shadow:0 12px 34px #020814b8,0 0 24px #ff8e3629;backdrop-filter:blur(8px);z-index:12}
-.hidden,#perk-strip.empty{display:none!important}
-.anomaly-head{gap:6px;margin-bottom:6px}.anomaly-tag{padding:2px 8px;border-radius:99px;font:800 10.5px var(--sans);background:#ff923638;border:1px solid #ffb24ea6;color:#ffd79a}
-.anomaly-hotkey{font:11px var(--mono);color:var(--sub)}.anomaly-title{font:800 15px/1.3 var(--sans);color:#fff5e2;margin-bottom:5px}
-.anomaly-summary{font:12px/1.48 var(--sans);color:#c2d8ec;margin-bottom:10px}.anomaly-choices{gap:8px}
-.choice-btn{width:100%;text-align:left;padding:9px 11px;border-radius:10px;border:1px solid #72c6ee61;background:#0f1e38db;color:#f0f8ff;cursor:pointer;font-family:var(--sans)}
-.choice-btn.accent-amber{border-color:#ffba4ea8;background:linear-gradient(135deg,#40260cd6,#1a1418e0)}.choice-btn.accent-cyan{border-color:#5ef5e2a3;background:linear-gradient(135deg,#0c3644d6,#0c1a2ee0)}.choice-btn:hover{filter:brightness(1.12)}
-.choice-top{gap:7px;font:700 12.5px var(--sans);margin-bottom:3px}.choice-key{display:inline-grid;place-items:center;min-width:22px;height:20px;padding:0 5px;border-radius:5px;font:800 11px var(--mono);background:#fff2;border:1px solid #fff4}
-.choice-hint{font:11.2px/1.35 var(--sans);color:#b8ddf0;padding-left:29px}.choice-btn.accent-amber .choice-hint{color:#ffdca4}
-#target-dock{position:absolute;left:16px;bottom:16px;width:458px;max-width:calc(100% - 204px);padding:11px 13px;border-radius:13px;background:#081122e0;border:1px solid #68beec5c;box-shadow:0 10px 28px #020816a3;backdrop-filter:blur(7px);z-index:9}
-.dock-top{gap:6px;margin-bottom:4px}.dock-name-wrap{align-items:baseline;gap:7px;min-width:0}#dock-title{font:800 14.5px var(--sans);color:#f4fbff}#dock-subtitle{font-size:11.5px;color:var(--sub)}
-#dock-badge{font:700 10.5px var(--sans);padding:2px 8px;border-radius:99px;background:#5ef5e224;border:1px solid #5ef5e273;color:#a6fff4}
-#dock-badge.warn{background:#ff703e33;border-color:#ff8648b8;color:#ffd2b4}#dock-badge.gold{background:#ffda7038;border-color:#ffe07ec7;color:#fff2be}
-#dock-meta{font-size:11.5px;color:#b2d4ec;margin-bottom:9px}.dock-actions{display:grid;grid-template-columns:.88fr 1.24fr 1.04fr 1.04fr;gap:6px}.dock-actions .hud-btn{height:31px;padding:0 5px;font-size:11.3px}
-#log-panel{width:312px;flex:0 0 312px;height:100%;background:linear-gradient(180deg,#091326f7,#060d1bfa);border-left:1px solid var(--bd);z-index:15}
-#log-header{flex:0 0 auto;padding:11px 13px 9px;border-bottom:1px solid #72b8e82e}.log-heading{font:800 14px var(--sans);letter-spacing:.04em;color:#eef8ff}
-#log-progress-pill{font:700 11px var(--mono);padding:2px 8px;border-radius:99px;background:#5ef5e224;border:1px solid #5ef5e26b;color:#9afef2}
-#perk-strip{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:5px;padding:7px 12px;border-bottom:1px solid #72b8e824;background:#0a182e8f}
-.perk-chip{font:600 10.5px var(--sans);padding:2px 7px;border-radius:6px;background:#2a86a83d;border:1px solid #62e2ee5c;color:#baf6ff}
-#log-list{flex:1 1 auto;min-height:0;padding:9px 11px;gap:7px;overflow:hidden}#log-list.expanded{overflow-y:auto}
-.log-card{flex:0 0 auto;padding:8px 10px;border-radius:10px;background:#0f1e38b8;border:1px solid #70b2e038;border-left:3px solid #5bc8f5}
-.log-card.latest{background:#112a44e0;border-color:#5ef5e285;border-left-color:var(--cy);box-shadow:0 4px 14px #0a2a3e61}
-.log-card.tone-warn{border-left-color:var(--co);background:#2a1416b8}.log-card.tone-gold{border-left-color:var(--gd);background:#2a210ec2}.log-card.tone-amber{border-left-color:var(--am)}
-.log-card-top{gap:6px;margin-bottom:3px}.log-card-title{font:700 12.2px var(--sans);color:#f0f9ff}.log-card-time{font:10.5px var(--mono);color:#82a7c7}
-.log-card-detail{font:11.4px/1.4 var(--sans);color:#b4d2ea;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-#log-more-pill{flex:0 0 auto;margin:0 11px 6px;padding:5px 10px;border-radius:99px;border:1px solid #6eb6e847;background:#0e1e38b8;color:#9fd0ec;font:600 11px var(--sans);cursor:pointer}
-#hotkey-footer{flex:0 0 auto;padding:9px 12px 10px;border-top:1px solid #72b8e833;background:#070f1ef0;font:12px/1.72 var(--sans);color:#bdd8ee}
-#hotkey-footer kbd{display:inline-block;padding:0 5px;margin-right:2px;border-radius:4px;font:700 11px var(--mono);color:#e8faff;background:#22446cd9;border:1px solid #74cef270}
-#modal-overlay{position:fixed;inset:0;background:#030814bd;backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:24px;z-index:40}
-#modal-dialog{width:min(860px,94vw);max-height:86vh;border-radius:16px;background:linear-gradient(180deg,#0c1830fa,#070f20fa);border:1px solid #6cd4f273;box-shadow:0 22px 58px #000b;overflow:hidden}
-.modal-header{padding:14px 18px;border-bottom:1px solid #72baea38}.modal-title{font:800 17px var(--sans);color:#f4fbff}
-.modal-body{padding:16px 18px;overflow-y:auto;font:13px/1.55 var(--sans);color:#cbe2f5}.m-tip{margin:8px 0 10px;color:#a8c8e2}.mono-cy{color:#7cf8eb;font-family:var(--mono)}
-.modal-footer{display:flex;justify-content:flex-end;gap:10px;padding:12px 18px;border-top:1px solid #72baea33;background:#060d1ca6}
-.codex-grid,.handbook-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
-.codex-card,.handbook-sec{border-radius:12px;background:#0e1c34c7;border:1px solid #6eb6e838}
-.codex-card{display:flex;gap:12px;padding:11px 12px;cursor:pointer}.codex-card:hover{border-color:var(--cy);background:#122848e6}.codex-card.scanned{border-color:#5ef5e28a}
-.planet-orb{width:44px;height:44px;border-radius:50%;flex:0 0 44px;margin-top:2px;box-shadow:inset -6px -6px 12px #020816b3}
-.codex-info{min-width:0;flex:1}.codex-head{gap:6px;margin-bottom:3px}.codex-name{font:800 14px var(--sans);color:#f4fbff}.codex-sub{font:500 11.5px var(--sans);color:#9cc2df}
-.codex-state{font:700 10.5px var(--sans);padding:1px 7px;border-radius:99px;background:#6c98c033;color:#a8c6de}.codex-card.scanned .codex-state{background:#5ef5e22e;color:#96fff0}
-.codex-lore{font-size:11.8px;color:#b4d2ea;margin-bottom:4px}.codex-perk{font:600 11.2px var(--sans);color:var(--cy)}
-.handbook-sec{padding:12px 13px}.handbook-sec h3{font-size:14px;color:#84f8ea;margin-bottom:6px}.handbook-sec p,.handbook-sec li{font:12.2px/1.55 var(--sans);color:#c4ddf2}.handbook-sec ul{padding-left:16px}
-.summary-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
-.stat-box{padding:11px;border-radius:11px;background:#0f1f3ad6;border:1px solid #72bcec47;text-align:center}
-.stat-num{font:800 20px var(--mono);color:var(--gd)}.stat-lbl{font-size:11.5px;color:var(--sub);margin-top:3px}
-</style></head><body><div id="app">
-<header id="topbar">
-<div class="brand"><div class="brand-emblem">✦</div><div><div class="brand-title">星尘远航</div><div class="brand-sub">STARDUST VOYAGE</div></div></div>
-<div class="hud-chips">
-<div class="chip" id="chip-fuel"><span class="chip-label">燃料 FUEL</span><div class="fuel-track"><div class="fuel-fill" id="fuel-fill"></div></div><span class="chip-val cyan" id="val-fuel">100%</span></div>
-<div class="chip"><span class="chip-label">矿石 ORE</span><span class="chip-val amber" id="val-ore">35</span></div>
-<div class="chip"><span class="chip-label">星尘 DUST</span><span class="chip-val cyan" id="val-stardust">50</span></div>
-<div class="chip" id="chip-codex"><span class="chip-label">图鉴 CODEX</span><span class="chip-val" id="val-codex">0/8</span></div>
-<div class="chip"><span class="chip-label">航速 / 用时</span><span class="chip-val" id="val-speed-time">0 m/s · 00:00</span></div>
-</div>
-<div class="top-actions"><button class="hud-btn" id="btn-codex">图鉴 [M]</button><button class="hud-btn" id="btn-handbook">手册 [H]</button><button class="hud-btn" id="btn-closeup">近轨 [V]</button><button class="hud-btn" id="btn-center">回中 [C]</button><button class="hud-btn" id="btn-audio">音效开</button><button class="hud-btn" id="btn-pause">暂停</button></div>
-</header>
-<div id="main-grid">
-<section id="canvas-stage">
-<canvas id="game-canvas"></canvas>
-<div id="status-banner" class="tone-cyan">星澜号就绪 · 探索晨曦星域并集齐 8/8《星尘图鉴》</div>
-<aside id="anomaly-choice-card" class="hidden">
-<div class="anomaly-head"><span class="anomaly-tag" id="anomaly-tag">高危抉择事件</span><span class="anomaly-hotkey">按 [1] / [2] 快速抉择</span></div>
-<div class="anomaly-title" id="anomaly-title">发现异常信号</div><div class="anomaly-summary" id="anomaly-summary"></div><div class="anomaly-choices" id="anomaly-choices"></div>
-</aside>
-<div id="target-dock">
-<div class="dock-top"><div class="dock-name-wrap"><span id="dock-title">未选定星体</span><span id="dock-subtitle">点击星图天体规划航线</span></div><span id="dock-badge">待命</span></div>
-<div id="dock-meta">靠近星体后可深度扫描、开采晶矿或切入近轨地表特写视图</div>
-<div class="dock-actions"><button class="hud-btn primary" id="btn-scan">扫描 [E]</button><button class="hud-btn amber" id="btn-extract">采集 [Space]</button><button class="hud-btn" id="btn-dock-closeup">近轨特写 [V]</button><button class="hud-btn" id="btn-refine">矿石炼油 [F]</button></div>
-</div>
-</section>
-<aside id="log-panel">
-<div id="log-header"><span class="log-heading">发现日志 · LOG</span><span id="log-progress-pill">0 / 8</span></div>
-<div id="perk-strip" class="empty"></div><div id="log-list"></div><button id="log-more-pill" class="hidden" type="button"></button>
-<div id="hotkey-footer"><div><kbd>WASD</kbd>推进转向 · <kbd>Shift</kbd>逆推制动</div><div><kbd>E</kbd>深度扫描 · <kbd>Space</kbd>采集/对接 · <kbd>V</kbd>近轨视图</div><div><kbd>F</kbd>矿石炼油 · <kbd>M</kbd>图鉴 · <kbd>H</kbd>手册 · <kbd>1/2</kbd>抉择</div></div>
-</aside>
-</div>
-</div>
-<div id="modal-overlay" class="hidden"><div id="modal-dialog"><div class="modal-header"><div class="modal-title" id="modal-title"></div><button class="hud-btn" id="modal-close">关闭 [Esc]</button></div><div class="modal-body" id="modal-body"></div><div class="modal-footer" id="modal-footer"></div></div></div>
-<script type="module" src="./src/main.js"></script>
-</body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>星尘远航 · Stardust Voyage</title>
+  <link rel="icon" href="data:," />
+  <style>
+    :root {
+      --bg-deep: #040915;
+      --bg-panel: rgba(8, 18, 36, 0.88);
+      --bg-card: rgba(12, 26, 50, 0.82);
+      --border-soft: rgba(112, 198, 240, 0.24);
+      --border-bright: rgba(102, 242, 234, 0.56);
+      --text-main: #e9f4ff;
+      --text-sub: #9cb8d4;
+      --text-muted: #6f8fae;
+      --cyan: #64f6e8;
+      --sky: #7ad2ff;
+      --gold: #ffd978;
+      --amber: #ffb858;
+      --mint: #7ef5bc;
+      --danger: #ff6954;
+      --violet: #c09dff;
+      --topbar-h: 54px;
+      --sidebar-w: 308px;
+      --font-sans: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-deep);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    #app-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: radial-gradient(circle at 25% 18%, #0a1b36 0%, #040915 70%);
+    }
+
+    /* ================= Topbar (54px) ================= */
+    #topbar {
+      height: var(--topbar-h);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 14px;
+      background: linear-gradient(180deg, rgba(10, 22, 44, 0.96) 0%, rgba(6, 14, 28, 0.94) 100%);
+      border-bottom: 1px solid var(--border-soft);
+      z-index: 20;
+    }
+
+    .brand-block {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      white-space: nowrap;
+    }
+
+    .brand-star {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, rgba(100, 246, 232, 0.24), rgba(255, 217, 120, 0.26));
+      border: 1px solid rgba(122, 244, 236, 0.54);
+      color: var(--gold);
+      font-size: 13px;
+      box-shadow: 0 0 12px rgba(100, 246, 232, 0.22);
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      color: #f4faff;
+    }
+
+    .brand-en {
+      font-size: 10.5px;
+      letter-spacing: 1.2px;
+      color: var(--cyan);
+      opacity: 0.82;
+      margin-left: 4px;
+      font-weight: 600;
+    }
+
+    .resource-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .res-chip {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      height: 34px;
+      padding: 0 11px;
+      border-radius: 9px;
+      background: rgba(12, 26, 48, 0.84);
+      border: 1px solid rgba(110, 194, 236, 0.28);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .res-label {
+      color: var(--text-sub);
+      font-size: 11px;
+    }
+
+    .res-value {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 13px;
+      color: #f4fbff;
+    }
+
+    .fuel-track {
+      width: 48px;
+      height: 6px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.10);
+      overflow: hidden;
+    }
+
+    .fuel-fill {
+      height: 100%;
+      width: 100%;
+      border-radius: 4px;
+      background: linear-gradient(90deg, #43d6ff, #64f6e8);
+      transition: width 0.14s ease;
+    }
+
+    .res-chip.is-warn {
+      border-color: rgba(255, 184, 88, 0.72);
+    }
+    .res-chip.is-warn .fuel-fill {
+      background: linear-gradient(90deg, #ff9838, #ffd266);
+    }
+    .res-chip.is-warn .res-value {
+      color: var(--amber);
+    }
+
+    .res-chip.is-danger {
+      border-color: rgba(255, 96, 72, 0.88);
+      background: rgba(54, 14, 18, 0.82);
+    }
+    .res-chip.is-danger .fuel-fill {
+      background: linear-gradient(90deg, #ff3c2e, #ff884d);
+    }
+    .res-chip.is-danger .res-value {
+      color: #ff8e78;
+    }
+
+    #chip-ore .res-value { color: #ffd07a; }
+    #chip-stardust .res-value { color: #7ef6eb; }
+    #chip-codex .res-value { color: #bfe8ff; }
+    #chip-codex.is-complete {
+      border-color: rgba(255, 217, 120, 0.78);
+      background: linear-gradient(135deg, rgba(64, 48, 16, 0.78), rgba(20, 44, 58, 0.85));
+    }
+    #chip-codex.is-complete .res-value {
+      color: var(--gold);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .top-btn {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(116, 198, 238, 0.30);
+      background: rgba(14, 30, 56, 0.82);
+      color: #d8eeff;
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.14s, background 0.14s, color 0.14s;
+      white-space: nowrap;
+    }
+
+    .top-btn:hover {
+      border-color: var(--cyan);
+      background: rgba(22, 48, 82, 0.94);
+      color: #ffffff;
+    }
+
+    .top-btn.is-accent {
+      border-color: rgba(100, 246, 232, 0.48);
+      color: var(--cyan);
+    }
+
+    .top-btn.is-muted {
+      color: var(--text-muted);
+      border-color: rgba(120, 152, 184, 0.22);
+    }
+
+    /* ================= Main Workspace ================= */
+    #workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1fr var(--sidebar-w);
+      overflow: hidden;
+    }
+
+    #canvas-stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #030714;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+
+    /* ================= Floating Status & Victory Banners ================= */
+    .status-banner {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      max-width: calc(100% - 36px);
+      padding: 6px 16px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      background: rgba(7, 18, 36, 0.82);
+      border: 1px solid rgba(112, 212, 244, 0.46);
+      color: #e4f6ff;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.42);
+      pointer-events: none;
+      z-index: 12;
+    }
+
+    .status-banner.tone-discovery,
+    .status-banner.tone-closeup {
+      border-color: rgba(94, 248, 230, 0.72);
+      color: #c8fff7;
+      background: rgba(6, 28, 42, 0.84);
+    }
+
+    .status-banner.tone-warning {
+      border-color: rgba(255, 146, 72, 0.82);
+      color: #ffdfc0;
+      background: rgba(42, 16, 12, 0.88);
+    }
+
+    .status-banner.tone-gold {
+      border-color: rgba(255, 218, 118, 0.86);
+      color: #fff0be;
+      background: rgba(40, 29, 10, 0.88);
+    }
+
+    #victory-banner {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 24px;
+      border-radius: 999px;
+      font-size: 14.5px;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      color: #fff6cf;
+      background: linear-gradient(135deg, rgba(64, 44, 12, 0.90), rgba(14, 46, 62, 0.88));
+      border: 1.5px solid rgba(255, 220, 120, 0.86);
+      box-shadow: 0 0 28px rgba(255, 212, 104, 0.34), 0 6px 20px rgba(0, 0, 0, 0.45);
+      white-space: nowrap;
+      z-index: 16;
+      pointer-events: none;
+    }
+
+    /* ================= Anomaly Tactical Choice Card ================= */
+    #anomaly-choice-card {
+      position: absolute;
+      top: 56px;
+      left: 16px;
+      width: 336px;
+      padding: 13px 14px;
+      border-radius: 13px;
+      background: linear-gradient(165deg, rgba(10, 17, 34, 0.97), rgba(6, 12, 26, 0.98));
+      backdrop-filter: blur(8px);
+      border: 1.5px solid rgba(255, 190, 88, 0.78);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.68), 0 0 24px rgba(255, 152, 62, 0.22);
+      z-index: 15;
+    }
+
+    .anomaly-tag {
+      display: inline-block;
+      padding: 2.5px 9px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      margin-bottom: 6px;
+    }
+
+    .anomaly-tag.is-high {
+      background: rgba(255, 154, 52, 0.26);
+      border: 1px solid rgba(255, 192, 96, 0.82);
+      color: #ffe2a8;
+    }
+
+    .anomaly-tag.is-normal {
+      background: rgba(94, 242, 222, 0.20);
+      border: 1px solid rgba(102, 246, 232, 0.68);
+      color: #c2fff7;
+    }
+
+    #anomaly-event-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: #fff7e6;
+      margin-bottom: 5px;
+    }
+
+    #anomaly-event-summary {
+      font-size: 11.5px;
+      line-height: 1.46;
+      color: #d2e2f2;
+      margin-bottom: 10px;
+    }
+
+    #anomaly-choices-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .anomaly-choice-btn {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      width: 100%;
+      padding: 8px 10px;
+      text-align: left;
+      border-radius: 9px;
+      background: rgba(15, 29, 54, 0.94);
+      border: 1px solid rgba(114, 198, 238, 0.42);
+      border-left-width: 3px;
+      color: var(--text-main);
+      cursor: pointer;
+      transition: border-color 0.14s, background 0.14s, transform 0.1s;
+    }
+
+    .anomaly-choice-btn.accent-amber {
+      border-color: rgba(255, 190, 92, 0.62);
+      border-left-color: #ffbe58;
+    }
+
+    .anomaly-choice-btn.accent-cyan {
+      border-color: rgba(98, 244, 232, 0.62);
+      border-left-color: #64f6e8;
+    }
+
+    .anomaly-choice-btn:hover {
+      background: rgba(24, 46, 82, 0.98);
+      transform: translateY(-1px);
+    }
+
+    .choice-key {
+      flex-shrink: 0;
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(255, 224, 134, 0.14);
+      border: 1px solid rgba(255, 217, 120, 0.34);
+      color: #ffe28c;
+    }
+
+    .choice-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: #f6fbff;
+      margin-bottom: 2px;
+    }
+
+    .choice-hint {
+      font-size: 10.5px;
+      color: #b8d8ee;
+      line-height: 1.34;
+    }
+
+    /* ================= Bottom-Left Target Dock ================= */
+    #target-dock {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      width: 332px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(7, 17, 34, 0.84);
+      border: 1px solid rgba(108, 206, 240, 0.36);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      z-index: 11;
+    }
+
+    .dock-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .dock-title-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    #dock-target-name {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #f3fbff;
+    }
+
+    #dock-target-sub {
+      font-size: 11px;
+      color: var(--cyan);
+      opacity: 0.88;
+    }
+
+    #dock-target-dist {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--gold);
+      white-space: nowrap;
+    }
+
+    #dock-target-meta {
+      font-size: 11px;
+      color: #b4cde4;
+      line-height: 1.36;
+      margin-bottom: 8px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .dock-actions {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+
+    .dock-btn {
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid rgba(114, 192, 232, 0.28);
+      background: rgba(14, 31, 56, 0.84);
+      color: #cae4f8;
+      font-family: var(--font-sans);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.14s, background 0.14s, color 0.14s;
+      white-space: nowrap;
+    }
+
+    .dock-btn:hover {
+      border-color: var(--cyan);
+      color: #ffffff;
+    }
+
+    .dock-btn.is-ready {
+      border-color: rgba(98, 248, 232, 0.78);
+      background: rgba(18, 66, 84, 0.92);
+      color: #dcfffb;
+      box-shadow: 0 0 10px rgba(98, 248, 232, 0.22);
+    }
+
+    /* ================= Custom Stylized Mini Planet Emblems ================= */
+    .planet-emblem {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+    }
+
+    .planet-emblem.is-sm {
+      width: 34px;
+      height: 34px;
+    }
+
+    .planet-orb {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      position: relative;
+      display: block;
+      box-shadow: inset -6px -5px 10px rgba(2, 7, 18, 0.72), 0 0 10px rgba(100, 224, 255, 0.25);
+    }
+
+    .planet-emblem.is-sm .planet-orb {
+      width: 26px;
+      height: 26px;
+    }
+
+    .planet-frost .planet-orb {
+      background: radial-gradient(circle at 30% 28%, #f0fcff 0%, #8cd9fa 45%, #2d6fa8 82%, #102a4e 100%);
+    }
+
+    .planet-aurora-accent {
+      position: absolute;
+      top: 1px;
+      left: 5px;
+      right: 5px;
+      height: 12px;
+      border-radius: 50%;
+      border-top: 2.5px solid #66ffd2;
+      filter: drop-shadow(0 0 4px #5ef8e0);
+      pointer-events: none;
+    }
+
+    .planet-dune .planet-orb {
+      background: radial-gradient(circle at 32% 30%, #ffe0a8 0%, #e08245 48%, #8f391b 84%, #3c140c 100%);
+    }
+
+    .planet-asteroid_belt .planet-orb {
+      width: 26px;
+      height: 26px;
+      background: radial-gradient(circle at 32% 28%, #d4c4b2 0%, #7d6d60 56%, #362c28 100%);
+      border-radius: 44% 56% 52% 48% / 48% 42% 58% 52%;
+    }
+    .planet-emblem.is-sm.planet-asteroid_belt .planet-orb {
+      width: 21px;
+      height: 21px;
+    }
+
+    .planet-rocks-accent {
+      position: absolute;
+      inset: 3px;
+      border-radius: 50%;
+      border: 1.5px dashed rgba(255, 206, 114, 0.74);
+      box-shadow: 11px -10px 0 -17px #ffd678;
+      pointer-events: none;
+    }
+
+    .planet-ringed_giant .planet-orb {
+      width: 30px;
+      height: 30px;
+      background: radial-gradient(circle at 32% 28%, #98f7e8 0%, #3bbca8 46%, #1b6578 82%, #0c263e 100%);
+    }
+    .planet-emblem.is-sm.planet-ringed_giant .planet-orb {
+      width: 23px;
+      height: 23px;
+    }
+
+    .planet-ring-accent {
+      position: absolute;
+      width: 44px;
+      height: 15px;
+      border-radius: 50%;
+      border: 2.6px solid rgba(188, 248, 240, 0.85);
+      box-shadow: 0 0 0 1.5px rgba(246, 214, 146, 0.45);
+      transform: rotate(-19deg);
+      pointer-events: none;
+    }
+    .planet-emblem.is-sm .planet-ring-accent {
+      width: 34px;
+      height: 11px;
+      border-width: 2px;
+    }
+
+    .planet-station .planet-orb {
+      width: 18px;
+      height: 18px;
+      background: radial-gradient(circle at 34% 34%, #e8fcff 0%, #6c98b5 58%, #284055 100%);
+    }
+    .planet-emblem.is-sm.planet-station .planet-orb {
+      width: 14px;
+      height: 14px;
+    }
+
+    .planet-dock-accent {
+      position: absolute;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 2.5px solid #8eb8d4;
+      box-shadow: inset 0 0 0 1.5px rgba(100, 246, 232, 0.55);
+      pointer-events: none;
+    }
+    .planet-emblem.is-sm .planet-dock-accent {
+      width: 26px;
+      height: 26px;
+      border-width: 2px;
+    }
+
+    .planet-ocean .planet-orb {
+      background: radial-gradient(circle at 32% 28%, #7be0ff 0%, #2a7ed8 48%, #103874 84%, #061838 100%);
+      box-shadow: inset -6px -5px 10px rgba(2, 7, 18, 0.72), inset 5px 6px 8px rgba(86, 255, 224, 0.36), 0 0 10px rgba(74, 198, 255, 0.34);
+    }
+
+    .planet-lava .planet-orb {
+      background:
+        radial-gradient(circle at 46% 52%, rgba(255, 168, 48, 0.56) 0%, rgba(212, 54, 18, 0.24) 24%, transparent 48%),
+        radial-gradient(circle at 30% 26%, #5f3834 0%, #2e1920 50%, #14090e 100%);
+      box-shadow:
+        inset -5px -5px 9px rgba(0, 0, 0, 0.82),
+        inset 2px 2px 6px rgba(255, 128, 48, 0.34),
+        0 0 11px rgba(255, 102, 36, 0.52);
+    }
+
+    .planet-rift-accent {
+      position: absolute;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background:
+        radial-gradient(circle at 46% 50%, rgba(255, 246, 178, 0.92) 0%, rgba(255, 134, 34, 0.62) 15%, transparent 32%),
+        linear-gradient(156deg, transparent 43%, rgba(226, 48, 16, 0.72) 47%, #ff9a2e 50%, #ffe688 51.5%, rgba(226, 48, 16, 0.6) 54%, transparent 59%),
+        linear-gradient(66deg, transparent 46%, rgba(255, 104, 28, 0.86) 50%, #ffd46a 51.5%, transparent 56%);
+      pointer-events: none;
+    }
+    .planet-emblem.is-sm .planet-rift-accent {
+      width: 21px;
+      height: 21px;
+    }
+
+    .planet-pulsar .planet-orb {
+      width: 22px;
+      height: 22px;
+      background: radial-gradient(circle at 50% 50%, #ffffff 0%, #a2ecff 42%, #3470ff 85%, #162e8a 100%);
+      box-shadow: 0 0 14px rgba(102, 196, 255, 0.75);
+    }
+    .planet-emblem.is-sm.planet-pulsar .planet-orb {
+      width: 17px;
+      height: 17px;
+    }
+
+    .planet-jet-accent {
+      position: absolute;
+      width: 42px;
+      height: 3.5px;
+      border-radius: 99px;
+      background: linear-gradient(90deg, transparent, #84dcff, #ffffff, #84dcff, transparent);
+      transform: rotate(-36deg);
+      box-shadow: 0 0 8px rgba(104, 214, 255, 0.85);
+      pointer-events: none;
+    }
+    .planet-emblem.is-sm .planet-jet-accent {
+      width: 32px;
+      height: 2.5px;
+    }
+
+    /* ================= P0-3 Panoramic-Safe Codex Panel ================= */
+    #codex-panel {
+      position: absolute;
+      top: 230px;
+      left: 16px;
+      right: 16px;
+      bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      padding: 11px 14px 11px;
+      border-radius: 14px;
+      background: linear-gradient(180deg, rgba(8, 19, 38, 0.94) 0%, rgba(6, 13, 28, 0.96) 100%);
+      border: 1.5px solid rgba(102, 238, 232, 0.48);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(164, 248, 255, 0.18);
+      z-index: 16;
+      overflow: hidden;
+    }
+
+    .codex-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      height: 32px;
+      flex-shrink: 0;
+      margin-bottom: 7px;
+    }
+
+    .codex-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .codex-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #f4fbff;
+      letter-spacing: 0.4px;
+    }
+
+    .codex-progress-wrap {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .codex-progress-track {
+      width: 156px;
+      height: 7px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.10);
+      overflow: hidden;
+    }
+
+    #codex-progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #48d6ff, #64f6e8, #ffd978);
+    }
+
+    #codex-count-badge {
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--cyan);
+      background: rgba(20, 62, 82, 0.72);
+      border: 1px solid rgba(100, 246, 232, 0.48);
+    }
+
+    #btn-codex-close {
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid rgba(132, 198, 236, 0.36);
+      background: rgba(16, 34, 62, 0.85);
+      color: #d8eeff;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    #btn-codex-close:hover {
+      border-color: var(--cyan);
+      color: #ffffff;
+    }
+
+    #codex-bonus-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: nowrap;
+      gap: 6px;
+      height: 26px;
+      flex-shrink: 0;
+      margin-bottom: 8px;
+      padding: 0 9px;
+      border-radius: 8px;
+      background: rgba(12, 27, 50, 0.72);
+      border: 1px solid rgba(102, 194, 236, 0.20);
+      overflow: hidden;
+    }
+
+    .codex-bonus-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-sub);
+      white-space: nowrap;
+    }
+
+    .codex-bonus-empty {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .codex-bonus-chip {
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      background: rgba(22, 66, 86, 0.76);
+      border: 1px solid rgba(100, 246, 232, 0.42);
+      color: #bdfef6;
+    }
+
+    .codex-bonus-chip.tone-amber {
+      background: rgba(70, 46, 16, 0.72);
+      border-color: rgba(255, 194, 92, 0.48);
+      color: #ffe2a8;
+    }
+
+    .codex-bonus-chip.tone-gold {
+      background: rgba(74, 54, 16, 0.78);
+      border-color: rgba(255, 217, 120, 0.56);
+      color: #fff0b8;
+    }
+
+    .codex-bonus-chip.tone-violet {
+      background: rgba(54, 34, 94, 0.72);
+      border-color: rgba(182, 146, 255, 0.52);
+      color: #e4d4ff;
+    }
+
+    #codex-card-grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      grid-template-rows: repeat(4, 1fr);
+      gap: 7px 10px;
+      overflow: hidden;
+    }
+
+    .codex-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      height: 100%;
+      padding: 7px 10px;
+      text-align: left;
+      border-radius: 10px;
+      border: 1px solid rgba(106, 186, 228, 0.26);
+      background: rgba(12, 26, 48, 0.84);
+      color: var(--text-main);
+      cursor: pointer;
+      transition: border-color 0.14s, background 0.14s, transform 0.1s;
+      overflow: hidden;
+    }
+
+    .codex-card.is-scanned {
+      border-color: rgba(94, 244, 228, 0.44);
+      background: linear-gradient(135deg, rgba(14, 34, 58, 0.90), rgba(10, 24, 44, 0.88));
+    }
+
+    .codex-card.is-pending {
+      border-color: rgba(255, 188, 92, 0.30);
+      background: rgba(13, 23, 42, 0.78);
+    }
+
+    .codex-card:hover {
+      border-color: var(--cyan);
+      background: rgba(20, 44, 74, 0.96);
+      transform: translateY(-1px);
+    }
+
+    .codex-card.is-selected {
+      border-color: rgba(104, 248, 236, 0.82);
+      box-shadow: inset 0 0 0 1px rgba(104, 248, 236, 0.28), 0 0 14px rgba(84, 240, 232, 0.18);
+    }
+
+    .codex-card-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 3px;
+    }
+
+    .codex-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .codex-card-title-group {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .codex-card-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: #f3faff;
+      white-space: nowrap;
+    }
+
+    .codex-card-sub {
+      font-size: 11px;
+      color: var(--text-sub);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .codex-status-pill {
+      flex-shrink: 0;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .codex-status-pill.is-scanned {
+      background: rgba(74, 240, 222, 0.16);
+      border: 1px solid rgba(94, 248, 230, 0.56);
+      color: #82fff0;
+    }
+
+    .codex-status-pill.is-pending {
+      background: rgba(255, 184, 88, 0.14);
+      border: 1px solid rgba(255, 184, 88, 0.44);
+      color: #ffd596;
+    }
+
+    .codex-card-lore {
+      font-size: 11px;
+      line-height: 1.32;
+      color: #bfd5eb;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .codex-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10.5px;
+    }
+
+    .codex-card-perk {
+      color: #7df6e8;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .codex-card.is-pending .codex-card-perk {
+      color: #9bb8d4;
+    }
+
+    .codex-card-reward {
+      flex-shrink: 0;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: var(--gold);
+    }
+
+    /* ================= P0-2 Victory Settlement Panel & 8/8 Card Wall ================= */
+    #victory-panel {
+      position: absolute;
+      top: 294px;
+      left: 16px;
+      right: 16px;
+      bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      padding: 10px 14px 11px;
+      border-radius: 14px;
+      background: linear-gradient(180deg, rgba(11, 21, 40, 0.94) 0%, rgba(6, 13, 26, 0.97) 100%);
+      border: 1.5px solid rgba(255, 217, 120, 0.66);
+      box-shadow: 0 14px 38px rgba(0, 0, 0, 0.68), 0 0 28px rgba(255, 212, 104, 0.18);
+      z-index: 16;
+      overflow: hidden;
+    }
+
+    .victory-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      height: 32px;
+      flex-shrink: 0;
+      margin-bottom: 7px;
+    }
+
+    #victory-rank-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff2be;
+      letter-spacing: 0.4px;
+    }
+
+    .victory-header-right {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    #victory-score-pill {
+      padding: 3px 12px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--gold);
+      background: rgba(64, 46, 14, 0.80);
+      border: 1px solid rgba(255, 217, 120, 0.65);
+    }
+
+    #btn-victory-restart {
+      height: 30px;
+      padding: 0 14px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 232, 156, 0.88);
+      background: linear-gradient(135deg, #ffd875, #f0a442);
+      color: #1c1406;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 0 16px rgba(255, 210, 102, 0.34);
+    }
+
+    #btn-victory-restart:hover {
+      filter: brightness(1.08);
+    }
+
+    #victory-metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+      height: 50px;
+      flex-shrink: 0;
+      margin-bottom: 7px;
+    }
+
+    .victory-metric {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 5px 10px;
+      border-radius: 9px;
+      background: rgba(13, 27, 50, 0.86);
+      border: 1px solid rgba(114, 198, 236, 0.26);
+    }
+
+    .victory-metric-label {
+      font-size: 10px;
+      color: var(--text-sub);
+      margin-bottom: 2px;
+    }
+
+    .victory-metric-value {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #f3faff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .victory-metric.accent-gold { border-color: rgba(255, 217, 120, 0.48); }
+    .victory-metric.accent-gold .victory-metric-value { color: var(--gold); }
+    .victory-metric.accent-cyan .victory-metric-value { color: var(--cyan); }
+    .victory-metric.accent-sky .victory-metric-value { color: var(--sky); }
+    .victory-metric.accent-amber .victory-metric-value { color: #ffcf7a; }
+    .victory-metric.accent-mint .victory-metric-value { color: var(--mint); }
+
+    #victory-wall-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #aeeef2;
+      letter-spacing: 0.4px;
+      height: 18px;
+      flex-shrink: 0;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #victory-wall-title::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: linear-gradient(90deg, rgba(100, 246, 232, 0.36), transparent);
+    }
+
+    #victory-card-wall {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      grid-template-rows: repeat(2, 1fr);
+      gap: 7px 8px;
+      overflow: hidden;
+    }
+
+    .victory-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 7px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: linear-gradient(155deg, rgba(15, 34, 58, 0.92), rgba(10, 22, 42, 0.90));
+      border: 1px solid rgba(104, 240, 228, 0.38);
+      box-shadow: inset 0 1px 0 rgba(164, 248, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .victory-card-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid rgba(112, 198, 240, 0.14);
+      flex-shrink: 0;
+    }
+
+    .victory-card-titles {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .victory-card-name {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #f4fbff;
+      white-space: nowrap;
+    }
+
+    .victory-card-sub {
+      font-size: 10px;
+      color: var(--text-sub);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .victory-card-check {
+      flex-shrink: 0;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 800;
+      background: rgba(94, 248, 230, 0.18);
+      border: 1px solid rgba(94, 248, 230, 0.62);
+      color: var(--cyan);
+    }
+
+    .victory-card-lore {
+      font-size: 11px;
+      line-height: 1.38;
+      color: #cce0f4;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .victory-card-perk {
+      margin-top: auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 7px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #ffe9a8;
+      background: rgba(54, 42, 16, 0.72);
+      border: 1px solid rgba(255, 216, 118, 0.40);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex-shrink: 0;
+    }
+
+    .victory-card-perk-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .victory-card-reward {
+      flex-shrink: 0;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: #7ef6eb;
+    }
+
+    /* ================= Right Sidebar Log Panel (308px, 746px tall) ================= */
+    #log-panel {
+      width: var(--sidebar-w);
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(180deg, rgba(8, 18, 36, 0.96) 0%, rgba(5, 12, 26, 0.98) 100%);
+      border-left: 1px solid var(--border-soft);
+      overflow: hidden;
+    }
+
+    #log-header {
+      height: 36px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      border-bottom: 1px solid rgba(112, 198, 240, 0.18);
+    }
+
+    .log-header-title {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: #d9f0ff;
+    }
+
+    #mission-clock {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--cyan);
+    }
+
+    /* P2-1 Next Objective HUD Bar directly below #log-header */
+    .next-objective-bar {
+      flex-shrink: 0;
+      padding: 7px 11px;
+      border-bottom: 1px solid rgba(102, 214, 242, 0.24);
+      background: linear-gradient(90deg, rgba(16, 46, 72, 0.88), rgba(10, 24, 46, 0.88));
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1.35;
+      color: #c8f9ff;
+    }
+
+    .next-objective-bar.tone-gold {
+      background: linear-gradient(90deg, rgba(64, 46, 14, 0.86), rgba(22, 30, 44, 0.88));
+      border-bottom-color: rgba(255, 217, 120, 0.44);
+      color: #ffefb8;
+    }
+
+    .next-objective-bar.tone-warning {
+      background: linear-gradient(90deg, rgba(64, 28, 14, 0.88), rgba(24, 18, 32, 0.88));
+      border-bottom-color: rgba(255, 166, 82, 0.48);
+      color: #ffe0ba;
+    }
+
+    .next-objective-bar.tone-discovery {
+      background: linear-gradient(90deg, rgba(14, 56, 62, 0.88), rgba(10, 24, 44, 0.88));
+      border-bottom-color: rgba(94, 248, 230, 0.48);
+      color: #bafff4;
+    }
+
+    #perk-strip {
+      flex-shrink: 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 10px;
+      min-height: 30px;
+      max-height: 52px;
+      overflow: hidden;
+      border-bottom: 1px solid rgba(112, 198, 240, 0.14);
+      background: rgba(8, 18, 34, 0.62);
+    }
+
+    .perk-empty {
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+
+    .perk-chip {
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-size: 10px;
+      font-weight: 600;
+      color: #a9fdf2;
+      background: rgba(20, 58, 76, 0.72);
+      border: 1px solid rgba(98, 240, 228, 0.34);
+      white-space: nowrap;
+    }
+
+    .perk-chip.is-more {
+      color: var(--gold);
+      border-color: rgba(255, 217, 120, 0.42);
+      background: rgba(58, 42, 14, 0.65);
+    }
+
+    #log-list {
+      flex: 1;
+      min-height: 0;
+      padding: 7px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      overflow: hidden;
+    }
+
+    .log-card {
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: rgba(13, 27, 50, 0.80);
+      border: 1px solid rgba(108, 190, 232, 0.22);
+      border-left: 3px solid var(--sky);
+    }
+
+    .log-card.tone-discovery { border-left-color: var(--cyan); }
+    .log-card.tone-mine { border-left-color: var(--amber); }
+    .log-card.tone-hazard { border-left-color: var(--danger); background: rgba(34, 15, 22, 0.78); }
+    .log-card.tone-anomaly { border-left-color: var(--violet); background: rgba(24, 18, 46, 0.80); }
+    .log-card.tone-beacon { border-left-color: var(--gold); background: rgba(38, 30, 14, 0.80); }
+
+    .log-card-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 2px;
+    }
+
+    .log-card-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #eff7ff;
+    }
+
+    .log-card-time {
+      flex-shrink: 0;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .log-card-detail {
+      font-size: 10.8px;
+      line-height: 1.34;
+      color: #b7d0e8;
+    }
+
+    #hotkey-footer {
+      flex-shrink: 0;
+      padding: 7px 10px 8px;
+      border-top: 1px solid rgba(112, 198, 240, 0.20);
+      background: rgba(6, 14, 28, 0.92);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 10px;
+      color: var(--text-sub);
+    }
+
+    .hotkey-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .hotkey-row kbd {
+      display: inline-block;
+      padding: 1px 4px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #dcf7ff;
+      background: rgba(24, 48, 82, 0.9);
+      border: 1px solid rgba(112, 196, 236, 0.34);
+    }
+
+    /* ================= Global Modal Overlay (Handbook / Pause / Failure) ================= */
+    #modal-overlay {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: rgba(3, 8, 18, 0.72);
+      backdrop-filter: blur(4px);
+      z-index: 50;
+    }
+
+    .modal-dialog {
+      width: min(560px, calc(100vw - 32px));
+      border-radius: 15px;
+      background: linear-gradient(180deg, rgba(11, 24, 46, 0.97), rgba(7, 15, 30, 0.98));
+      border: 1.5px solid rgba(104, 224, 244, 0.46);
+      box-shadow: 0 20px 56px rgba(0, 0, 0, 0.68);
+      overflow: hidden;
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 16px;
+      border-bottom: 1px solid rgba(112, 198, 240, 0.20);
+    }
+
+    #modal-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #f4fbff;
+    }
+
+    #btn-modal-close {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: 1px solid rgba(116, 196, 236, 0.30);
+      background: rgba(16, 34, 62, 0.85);
+      color: #cfe8ff;
+      cursor: pointer;
+      font-size: 14px;
+    }
+
+    #modal-body {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .handbook-block {
+      padding: 9px 11px;
+      border-radius: 9px;
+      background: rgba(14, 30, 56, 0.72);
+      border: 1px solid rgba(108, 190, 232, 0.20);
+    }
+
+    .handbook-block h4 {
+      font-size: 12.5px;
+      color: var(--cyan);
+      margin-bottom: 4px;
+    }
+
+    .handbook-block p,
+    .modal-lead,
+    .modal-note {
+      font-size: 12px;
+      line-height: 1.5;
+      color: #c8def2;
+    }
+
+    .failure-stats {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 9px 11px;
+      border-radius: 9px;
+      background: rgba(46, 18, 20, 0.68);
+      border: 1px solid rgba(255, 112, 82, 0.42);
+      font-size: 12px;
+      font-weight: 600;
+      color: #ffd8be;
+    }
+
+    #modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 11px 16px 14px;
+      border-top: 1px solid rgba(112, 198, 240, 0.16);
+    }
+
+    .modal-btn {
+      height: 34px;
+      padding: 0 15px;
+      border-radius: 8px;
+      border: 1px solid rgba(118, 198, 238, 0.36);
+      background: rgba(16, 34, 62, 0.88);
+      color: #dceeff;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .modal-btn.is-primary {
+      border-color: rgba(100, 246, 232, 0.78);
+      background: linear-gradient(135deg, rgba(32, 148, 168, 0.92), rgba(26, 98, 152, 0.94));
+      color: #f4ffff;
+    }
+  </style>
+</head>
+<body>
+  <div id="app-shell">
+    <header id="topbar">
+      <div class="brand-block">
+        <div class="brand-star">✦</div>
+        <span class="brand-title">星尘远航</span>
+        <span class="brand-en">STARDUST VOYAGE</span>
+      </div>
+
+      <div class="resource-strip">
+        <div id="chip-fuel" class="res-chip">
+          <span class="res-label">燃料</span>
+          <div class="fuel-track"><div id="chip-fuel-bar" class="fuel-fill"></div></div>
+          <span id="chip-fuel-val" class="res-value">100%</span>
+        </div>
+        <div id="chip-ore" class="res-chip">
+          <span class="res-label">矿石</span>
+          <span id="chip-ore-val" class="res-value">0</span>
+        </div>
+        <div id="chip-stardust" class="res-chip">
+          <span class="res-label">星尘</span>
+          <span id="chip-stardust-val" class="res-value">0</span>
+        </div>
+        <div id="chip-codex" class="res-chip">
+          <span class="res-label">图鉴</span>
+          <span id="chip-codex-val" class="res-value">0 / 8</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-codex" class="top-btn is-accent" type="button">图鉴 [M]</button>
+        <button id="btn-center" class="top-btn" type="button">居中 [C]</button>
+        <button id="btn-handbook" class="top-btn" type="button">手册 [H]</button>
+        <button id="btn-audio" class="top-btn" type="button">音效</button>
+        <button id="btn-pause" class="top-btn" type="button">暂停 [P]</button>
+      </div>
+    </header>
+
+    <main id="workspace">
+      <section id="canvas-stage">
+        <canvas id="game-canvas"></canvas>
+
+        <div id="status-banner" class="status-banner tone-info hidden"></div>
+        <div id="victory-banner" class="hidden">✦ 归雁信标已点亮 · 跃迁归航达成 ✦</div>
+
+        <aside id="anomaly-choice-card" class="hidden">
+          <span id="anomaly-event-tag" class="anomaly-tag is-high">高危抉择事件</span>
+          <h3 id="anomaly-event-title">发现异常信号</h3>
+          <p id="anomaly-event-summary"></p>
+          <div id="anomaly-choices-list"></div>
+        </aside>
+
+        <section id="target-dock">
+          <div class="dock-head">
+            <div class="dock-title-wrap">
+              <span id="dock-target-name">白露</span>
+              <span id="dock-target-sub">霜原行星</span>
+            </div>
+            <span id="dock-target-dist">0 km</span>
+          </div>
+          <div id="dock-target-meta">等待指令</div>
+          <div class="dock-actions">
+            <button id="btn-dock-scan" class="dock-btn" type="button">[E] 扫描</button>
+            <button id="btn-dock-extract" class="dock-btn" type="button">[Space] 采矿</button>
+            <button id="btn-dock-closeup" class="dock-btn" type="button">[V] 近轨</button>
+            <button id="btn-dock-refine" class="dock-btn" type="button">[F] 炼油</button>
+          </div>
+        </section>
+
+        <!-- P0-3 Panoramic-Safe Stardust Codex System Interface -->
+        <section id="codex-panel" class="hidden" aria-label="星尘图鉴星域档案库">
+          <div class="codex-header">
+            <div class="codex-title-wrap">
+              <span class="codex-title">✦ 《星尘图鉴》星域档案库</span>
+              <div class="codex-progress-wrap">
+                <div class="codex-progress-track">
+                  <div id="codex-progress-fill"></div>
+                </div>
+                <span id="codex-count-badge">已收录 0 / 8</span>
+              </div>
+            </div>
+            <button id="btn-codex-close" type="button">关闭 [Esc]</button>
+          </div>
+          <div id="codex-bonus-row"></div>
+          <div id="codex-card-grid"></div>
+        </section>
+
+        <!-- P0-2 Victory Settlement Screen & 8/8 Codex Card Wall -->
+        <section id="victory-panel" class="hidden" aria-label="远航胜利结算面板">
+          <div class="victory-header">
+            <div id="victory-rank-title">★ 远航胜利结算 · 综合评级 S · 星海拓荒者</div>
+            <div class="victory-header-right">
+              <span id="victory-score-pill">总评 4,280 分</span>
+              <button id="btn-victory-restart" type="button">开启新的远航</button>
+            </div>
+          </div>
+          <div id="victory-metrics-grid"></div>
+          <div id="victory-wall-title">《星尘图鉴》8/8 完整档案墙 · 全增益已激活</div>
+          <div id="victory-card-wall"></div>
+        </section>
+      </section>
+
+      <aside id="log-panel">
+        <div id="log-header">
+          <span class="log-header-title">探索日志 · DISCOVERY LOG</span>
+          <span id="mission-clock">00:00</span>
+        </div>
+
+        <!-- P2-1 Next Objective HUD Line -->
+        <div id="next-objective-bar" class="next-objective-bar tone-info">
+          <span id="next-objective-text">▸ 下一步：前往「白露」 · 按 [E] 扫描</span>
+        </div>
+
+        <div id="perk-strip"></div>
+        <div id="log-list"></div>
+
+        <footer id="hotkey-footer">
+          <div class="hotkey-row">
+            <span><kbd>WASD</kbd> 推进</span>
+            <span><kbd>Shift</kbd> 制动</span>
+            <span><kbd>E</kbd> 扫描</span>
+            <span><kbd>Space</kbd> 采矿/跃迁</span>
+          </div>
+          <div class="hotkey-row">
+            <span><kbd>V</kbd> 近轨</span>
+            <span><kbd>F</kbd> 炼油</span>
+            <span><kbd>M</kbd> 图鉴</span>
+            <span><kbd>H</kbd> 手册</span>
+            <span><kbd>P</kbd> 暂停</span>
+          </div>
+        </footer>
+      </aside>
+    </main>
+  </div>
+
+  <div id="modal-overlay" class="hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <h3 id="modal-title">星澜号手册</h3>
+        <button id="btn-modal-close" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div id="modal-body"></div>
+      <div id="modal-footer"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
