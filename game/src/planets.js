@@ -1,219 +1,1399 @@
-// Procedural high-detail celestial body renderers (deterministic).
-const FONT='"PingFang SC","Microsoft YaHei",sans-serif',TAU=Math.PI*2,C=Math.cos,S=Math.sin;
-const rg=(c,a,b,r0,d,e,r1,s)=>{const g=c.createRadialGradient(a,b,r0,d,e,r1);for(const[o,k]of s)g.addColorStop(o,k);return g;};
-const lg=(c,a,b,d,e,s)=>{const g=c.createLinearGradient(a,b,d,e);for(const[o,k]of s)g.addColorStop(o,k);return g;};
-const dc=(c,x,y,r,f,st,lw=1)=>{if(r<=0)return;c.beginPath();c.arc(x,y,r,0,TAU);if(f){c.fillStyle=f;c.fill();}if(st){c.strokeStyle=st;c.lineWidth=lw;c.stroke();}};
-const el=(c,x,y,rx,ry,rot,f,st,lw=1)=>{if(rx<=0||ry<=0)return;c.beginPath();c.ellipse(x,y,rx,ry,rot,0,TAU);if(f){c.fillStyle=f;c.fill();}if(st){c.strokeStyle=st;c.lineWidth=lw;c.stroke();}};
-const gl=(c,x,y,r0,r1,s)=>dc(c,x,y,r1,rg(c,x,y,r0,x,y,r1,s));
-const ln=(c,a,b,d,e,st,lw=1)=>{c.strokeStyle=st;c.lineWidth=lw;c.beginPath();c.moveTo(a,b);c.lineTo(d,e);c.stroke();};
-const pl=(c,pts,sc,f,st,lw=1,cl=false)=>{c.beginPath();pts.forEach(([x,y],k)=>k?c.lineTo(x*sc,y*sc):c.moveTo(x*sc,y*sc));if(cl)c.closePath();if(f){c.fillStyle=f;c.fill();}if(st){c.strokeStyle=st;c.lineWidth=lw;c.stroke();}};
-const ldir=(b)=>{const d=Math.hypot(b.x||0,b.y||0);return d<1?[-.68,-.73]:[-(b.x||0)/d,-(b.y||0)/d];};
-const clipD=(c,r,fn)=>{c.save();c.beginPath();c.arc(0,0,r,0,TAU);c.clip();fn();c.restore();};
-const lite=(c,fn)=>{c.save();c.globalCompositeOperation='lighter';fn();c.restore();};
-const at=(c,x,y,fn)=>{c.save();c.translate(x||0,y||0);fn();c.restore();};
+// Celestial body renderers for 《星尘远航 · Stardust Voyage》 v3: star, planets, rings, boulders, station, pulsar, and beacon.
 
-function termRim(c,r,lx,ly,rim,nt='#040a1ac8',ra=.86){
-  dc(c,0,0,r,rg(c,lx*r*.48,ly*r*.48,r*.08,lx*r*.25,ly*r*.25,r*1.18,[[0,'#fffcee3d'],[.55,'#fff5dc0d'],[1,'#0000']]));
-  dc(c,0,0,r,rg(c,lx*r*.42,ly*r*.42,r*.46,-lx*r*.25,-ly*r*.25,r*1.38,[[0,'#0000'],[.58,'#040a1a24'],[.82,nt],[1,'#020612eb']]));
-  const sa=Math.atan2(ly,lx);
-  lite(c,()=>{c.strokeStyle=rim;for(const[al,wf,sp]of[[ra,.065,1.28],[ra*.34,.13,1.05]]){c.globalAlpha=al;c.lineWidth=Math.max(2.2,r*wf);c.beginPath();c.arc(0,0,r-c.lineWidth*.35,sa-sp,sa+sp);c.stroke();}});
+const TAU = Math.PI * 2;
+
+function getSunDirection(body) {
+  const dist = Math.hypot(body?.x || 0, body?.y || 0);
+  if (dist < 1) return { x: -0.7, y: -0.7 };
+  return { x: -(body.x || 0) / dist, y: -(body.y || 0) / dist };
 }
 
-function moon(c,b,t,c1,c2,cr){
-  if(!b.hasMoon)return;
-  const r=b.radius||56,d=b.moonDist||r*(b.hasRings?2.65:1.78),a=(b.moonAngle||.9)+t*.22,mr=Math.max(5.5,r*.135),[lx,ly]=ldir(b);
-  at(c,C(a)*d,S(a)*d*(b.hasRings?.56:.78),()=>{dc(c,0,0,mr,rg(c,lx*mr*.4,ly*mr*.4,mr*.1,0,0,mr,[[0,c1],[.62,c2],[1,'#0c1324']]));dc(c,-mr*.22,mr*.16,mr*.24,cr);dc(c,mr*.28,-mr*.18,mr*.16,cr);});
-}
-
-export function renderCentralStar(c,star,t){
-  const r=star.radius||118,sR=star.scoopRadius||340,cR=star.coronaRadius||r*2.25;
-  at(c,star.x,star.y,()=>{
-    gl(c,0,0,r*.72,cR*1.48,[[0,'#ffe08285'],[.32,'#ffa23a3d'],[.68,'#dc541c14'],[1,'#0000']]);
-    lite(c,()=>{
-      for(let i=0;i<12;i++){const L=r*(1.75+S(t*.9+i*1.7)*.28);c.save();c.rotate((i/12)*TAU+t*.04);pl(c,[[r*.85,-12],[L,0],[r*.85,12]],1,lg(c,r*.85,0,L,0,[[0,'#ffd67838'],[1,'#ff963200']]),null,1,true);c.restore();}
-      for(let i=0;i<5;i++){
-        const a=i*1.26+.35+S(t*.35+i)*.05,sp=.26+(i&1)*.1,h=r*(1.28+S(t*1.3+i*2.1)*.1);
-        for(const[col,lw]of[['#ff863094',6.5],['#ffe8a0b8',2.2]]){c.strokeStyle=col;c.lineWidth=lw;c.beginPath();c.moveTo(C(a)*r*.96,S(a)*r*.96);c.quadraticCurveTo(C(a+sp*.5)*h,S(a+sp*.5)*h,C(a+sp)*r*.96,S(a+sp)*r*.96);c.stroke();}
-      }
-    });
-    clipD(c,r,()=>{
-      c.fillStyle=rg(c,-r*.18,-r*.18,r*.08,0,0,r,[[0,'#fff9d6'],[.38,'#ffd96e'],[.75,'#f28b2c'],[1,'#c44616']]);c.fillRect(-r,-r,r*2,r*2);
-      for(let i=0;i<24;i++){const a=i*2.4+t*.06,d=Math.sqrt((i+.5)/24)*r*.88;gl(c,C(a)*d,S(a)*d,0,r*(.11+(i%4)*.04),[[0,i&1?'#ffa83847':'#fff8c85c'],[1,'#ff6e1400']]);}
-      for(const[x,y,s]of[[-.28,.22,.09],[.34,-.18,.075],[.12,.44,.065]])el(c,x*r,y*r,r*s,r*s*.72,x,'#8a2a0c73','#fff2b96b',1.6);
-    });
-    dc(c,0,0,r,null,'#fff4c4d8',2.4);
-    c.save();c.rotate(t*.03);c.setLineDash([12,10]);dc(c,0,0,sR,null,'#ffc65c70',1.75);c.setLineDash([]);
-    for(let i=0;i<8;i++){const a=(i/8)*TAU;ln(c,C(a)*(sR-7),S(a)*(sR-7),C(a)*(sR+7),S(a)*(sR+7),'#ffd67a85',1.5);}
-    c.restore();c.font=`600 12px ${FONT}`;c.textAlign='center';c.fillStyle='#ffd67ec7';c.fillText('采氢补燃圈',0,sR-12);
-  });
-}
-
-function ringHalf(c,r,tilt,front,lx,ly,t){
-  c.save();c.rotate(tilt);c.beginPath();c.rect(-r*3.1,front?0:-r*1.4,r*6.2,r*1.4);c.clip();
-  const sq=.305;
-  for(const[rx,lw,col]of[[2.5,.14,'#88d6e02e'],[2.34,.16,'#c4eef570'],[2.22,.08,'#e8f8fa9e'],[2.08,.09,'#08101ea3'],[1.93,.14,'#f4daa4c7'],[1.8,.14,'#74e0dabd'],[1.67,.13,'#fce8bacc'],[1.54,.11,'#68c6cc94'],[1.38,.14,'#5cbac447']])el(c,0,0,r*rx,r*rx*sq,0,null,col,r*lw);
-  [2.38,2.26,1.97,1.87,1.74,1.61,1.48].forEach((f,i)=>el(c,0,0,r*f,r*f*sq,0,null,i&1?'#74f5ee5c':'#fffaec70',1.25));
-  if(!front){const sx=(-lx*C(tilt)-ly*S(tilt))>=0?r*.75:-r*.75;pl(c,[[0,0],[sx*2.7,-r*1.1],[sx*.2,-r*1.1]],1,lg(c,0,0,sx*2.4,-r*.45,[[0,'#040a18bd'],[.65,'#040a1875'],[1,'#040a1800']]),null,1,true);}
-  lite(c,()=>{
-    const cnt=front?14:9;
-    for(let i=0;i<cnt;i++){
-      const th=(front?0:Math.PI)+((i+.5)/cnt)*Math.PI,tr=1.56+((i*37)%10)*.088,gx=C(th)*r*tr,gy=S(th)*r*tr*sq,gs=(1.6+(i%3)*.9)*(.55+.45*S(t*2.8+i*2.3));
-      dc(c,gx,gy,gs,i%3?'#b4fcffe6':'#fff0c0e6');
-      if(i%4===0){ln(c,gx-gs*3,gy,gx+gs*3,gy,'#ffffffa6',.9);ln(c,gx,gy-gs*3,gx,gy+gs*3,'#ffffffa6',.9);}
-    }
-  });
+function drawAtmosphericHalo(c, r, innerColor, outerColor) {
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  const g = c.createRadialGradient(0, 0, r * 0.84, 0, 0, r * 1.48);
+  g.addColorStop(0, innerColor);
+  g.addColorStop(0.55, outerColor);
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = g;
+  c.beginPath();
+  c.arc(0, 0, r * 1.48, 0, TAU);
+  c.fill();
   c.restore();
 }
 
-export function renderRingedPlanet(c,b,t){
-  const r=b.radius||94,tilt=b.ringTilt??-.3,[lx,ly]=ldir(b);
-  at(c,b.x,b.y,()=>{
-    gl(c,0,0,r*.85,r*1.42,[[0,'#48e8da57'],[.55,'#2aa8bc24'],[1,'#0000']]);
-    ringHalf(c,r,tilt,false,lx,ly,t);
-    clipD(c,r,()=>{
-      c.rotate(tilt);c.fillStyle=lg(c,0,-r,0,r,[[0,'#1c4f69'],[.32,'#2d8b8c'],[.55,'#d2c28e'],[.82,'#226c74'],[1,'#12314a']]);c.fillRect(-r-2,-r-2,r*2+4,r*2+4);
-      const dr=t*.14;
-      [[-.84,.15,'#276780',2.8,1.9],[-.68,.14,'#55b9b4',3.4,2.3],[-.52,.13,'#a5e1d5',3.8,2.5],[-.37,.15,'#267985',3.2,2.1],[-.2,.16,'#e6d3a3',4,2.7],[-.04,.15,'#f3e7c4',3.4,2.3],[.12,.16,'#c89b62',3.8,2.6],[.29,.16,'#39a09a',4.2,2.2],[.46,.15,'#78d8cc',3.3,2.6],[.63,.16,'#1f6478',3,2],[.8,.2,'#143b57',2.4,1.8]].forEach(([by,bh,col,amp,f],i)=>{
-        const yc=by*r,h2=bh*r*.5;c.fillStyle=col;c.beginPath();c.moveTo(-r-6,yc-h2);
-        for(let x=-r-6;x<=r+6;x+=6)c.lineTo(x,yc-h2+S(x*.032*f+i*1.4+dr)*amp);
-        for(let x=r+6;x>=-r-6;x-=6)c.lineTo(x,yc+h2+C(x*.03*f+i*1.9-dr*.8)*amp);
-        c.closePath();c.fill();c.strokeStyle=i&1?'#102a3e38':'#ecfff838';c.lineWidth=1.2;c.beginPath();
-        for(let x=-r;x<=r;x+=7){const y=yc+S(x*.035*f+i*2.1+dr)*amp*.8;x===-r?c.moveTo(x,y):c.lineTo(x,y);}c.stroke();
-      });
-      const sx=-r*.18+S((b.stormAngle||.35)+t*.08)*r*.14,sy=r*.24,sw=r*.26,sh=r*.16;
-      el(c,sx,sy,sw*1.24,sh*1.32,-.08,'#ebfcf46b');
-      el(c,sx,sy,sw,sh,-.08,rg(c,sx-sw*.15,sy-sh*.1,sh*.12,sx,sy,sw,[[0,'#fff2c2'],[.28,'#e39f4b'],[.58,'#4be0c8'],[.84,'#1b6d7c'],[1,'#185c6c26']]));
-      c.strokeStyle='#f5fff8b8';c.lineWidth=1.6;
-      for(let arm=0;arm<2;arm++){c.beginPath();for(let u=0;u<=1;u+=.08){const a=arm*Math.PI+u*7.2+t*.6;u?c.lineTo(sx+C(a)*sw*(.14+u*.74),sy+S(a)*sh*(.14+u*.74)):c.moveTo(sx+C(a)*sw*.14,sy+S(a)*sh*.14);}c.stroke();}
-      el(c,r*.34,-r*.28,r*.11,r*.06,.1,'#f2faec85');
-      c.strokeStyle='#040c1a47';c.lineWidth=r*.09;c.beginPath();c.ellipse(0,-r*.06,r*1.58,r*.28,0,.18,Math.PI-.18);c.stroke();
-      c.rotate(-tilt);termRim(c,r,lx,ly,'#7ff8ec','#041022c2',.9);
-    });
-    ringHalf(c,r,tilt,true,lx,ly,t);moon(c,b,t,'#dff6f8','#688ea0','#1a2c3e73');
-  });
+function drawTerminatorShade(c, r, sunDir, rimColor = 'rgba(130, 232, 255, 0.34)') {
+  // Spherical shadow opposite the central star
+  const shadowX = -sunDir.x * r * 0.56;
+  const shadowY = -sunDir.y * r * 0.56;
+  const shade = c.createRadialGradient(sunDir.x * r * 0.42, sunDir.y * r * 0.42, r * 0.18, shadowX, shadowY, r * 1.48);
+  shade.addColorStop(0, 'rgba(255,255,255,0.16)');
+  shade.addColorStop(0.48, 'rgba(8,16,32,0.06)');
+  shade.addColorStop(0.76, 'rgba(4,9,22,0.58)');
+  shade.addColorStop(1, 'rgba(2,5,14,0.88)');
+  c.fillStyle = shade;
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.fill();
+
+  // Crisp sunlit atmospheric crescent highlight
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  const rimAngle = Math.atan2(sunDir.y, sunDir.x);
+  c.strokeStyle = rimColor;
+  c.lineWidth = Math.max(1.8, r * 0.055);
+  c.lineCap = 'round';
+  c.beginPath();
+  c.arc(0, 0, r * 0.97, rimAngle - 1.05, rimAngle + 1.05);
+  c.stroke();
+  c.restore();
 }
 
-export function renderLavaPlanet(c,b,t){
-  const r=b.radius||60,[lx,ly]=ldir(b),pu=.78+S(t*2.4+(b.pulsePhase||0))*.22;
-  at(c,b.x,b.y,()=>{
-    gl(c,0,0,r*.78,r*1.52,[[0,`rgba(255,92,34,${.42*pu})`],[.55,'#ba261229'],[1,'#0000']]);
-    clipD(c,r,()=>{
-      c.fillStyle=rg(c,lx*r*.35,ly*r*.35,r*.12,0,0,r,[[0,'#4d322c'],[.52,'#281817'],[1,'#12090a']]);c.fillRect(-r,-r,r*2,r*2);
-      [[-.45,-.32,.28],[.36,-.36,.24],[-.18,.42,.3],[.44,.26,.22],[-.56,.16,.19]].forEach(([x,y,s],i)=>dc(c,x*r,y*r,s*r,i&1?'#12080a8f':'#54342e75'));
-      termRim(c,r,lx,ly,'#ff8e42','#060308b8',.82);
-      const fis=[[[-.82,-.22],[-.46,-.1],[-.14,-.26],[.22,-.08],[.64,-.24],[.88,-.06]],[[-.72,.34],[-.34,.18],[.02,.28],[.38,.12],[.76,.36]],[[-.22,-.82],[-.08,-.44],[-.14,-.26],[.02,.28],[-.12,.74]],[[.38,.12],[.28,.46],[.46,.76]],[[-.46,-.1],[-.54,.24],[-.34,.18]]];
-      lite(c,()=>{c.lineCap='round';c.lineJoin='round';for(const[w,col]of[[r*.11,`rgba(255,62,18,${.42*pu})`],[r*.052,`rgba(255,134,36,${.84*pu})`],[r*.022,`rgba(255,244,178,${.95*pu})`]])for(const pts of fis)pl(c,pts,r,null,col,Math.max(1.2,w));for(const[x,y,s]of[[-.14,-.26,.14],[.38,.12,.16],[-.34,.18,.11]])gl(c,x*r,y*r,0,s*r*1.6,[[0,'#fff8c8'],[.35,'#ff992b'],[.72,'#ff38128c'],[1,'#ff280a00']]);});
-    });
-  });
+function drawOrbitingMoon(c, b, t, sunDir) {
+  if (!b.hasMoon || !b.moonDist) return;
+  const ang = (b.moonAngle || 0) + t * 0.16;
+  const mx = Math.cos(ang) * b.moonDist;
+  const my = Math.sin(ang) * b.moonDist * 0.68;
+  const mr = Math.max(5.5, b.radius * 0.13);
+
+  c.save();
+  c.translate(mx, my);
+  const g = c.createRadialGradient(sunDir.x * mr * 0.45, sunDir.y * mr * 0.45, mr * 0.1, 0, 0, mr);
+  g.addColorStop(0, '#eef7ff');
+  g.addColorStop(0.55, '#8ca8c4');
+  g.addColorStop(1, '#1a283f');
+  c.fillStyle = g;
+  c.beginPath();
+  c.arc(0, 0, mr, 0, TAU);
+  c.fill();
+  c.restore();
 }
 
-export function renderFrostPlanet(c,b,t){
-  const r=b.radius||56,[lx,ly]=ldir(b);
-  at(c,b.x,b.y,()=>{
-    gl(c,0,0,r*.82,r*1.5,[[0,'#82e8ff61'],[.55,'#48aef024'],[1,'#0000']]);
-    clipD(c,r,()=>{
-      c.fillStyle=rg(c,lx*r*.42,ly*r*.42,r*.1,0,0,r,[[0,'#eefaff'],[.45,'#9edcf5'],[.82,'#4a8ec2'],[1,'#1c426e']]);c.fillRect(-r,-r,r*2,r*2);
-      el(c,0,-r*.86,r*.72,r*.28,0,'#f4fdffe0');el(c,0,r*.9,r*.56,r*.22,0,'#f4fdffe0');
-      for(const[x,y,rx,ry,rot]of[[-.26,.08,.24,.11,-.25],[.24,-.14,.19,.09,.32],[.06,.38,.22,.08,-.14]])el(c,x*r,y*r,rx*r,ry*r,rot,'#2de0cf','#dafffac7',1.4);
-      for(const cr of[[[-.78,-.18],[-.36,-.34],[.08,-.22],[.58,-.42]],[[-.64,.34],[-.14,.16],[.36,.28],[.74,.12]],[[-.08,-.68],[.06,-.16],[-.06,.52]]])pl(c,cr,r,null,'#dcf8ff9e',1.4);
-      termRim(c,r,lx,ly,'#b2f4ff','#061430bd',.88);
-    });
-    lite(c,()=>{c.lineCap='round';for(let k=0;k<3;k++){const wv=S(t*1.9+k*1.5)*4,ay=-r*(1.03+k*.1);c.strokeStyle=lg(c,-r*.7,ay,r*.7,ay-r*.25,[[0,'#3ef5c600'],[.28,k===1?'#a46cff9e':'#42ffd2bf'],[.65,k===2?'#5ee0ffa3':'#8a76ff85'],[1,'#3ef5c600']]);c.lineWidth=Math.max(2.6,r*.085-k*1.1);c.beginPath();c.moveTo(-r*.68,-r*.72+wv*.4);c.bezierCurveTo(-r*.28,ay-r*.24+wv,r*.26,ay-r*.18-wv,r*.66,-r*.68-wv*.3);c.stroke();}});
-    moon(c,b,t,'#e0f4ff','#7aa4c4','#1c345266');
-  });
+/**
+ * Shared faceted asteroid boulder renderer used by both asteroid belt body and hazard fields.
+ */
+export function renderFacetedBoulder(c, rock, sunDir = { x: -0.7, y: -0.65 }) {
+  const verts = rock.verts;
+  if (!verts || verts.length < 3) return;
+
+  const shadePalette = [
+    { hi: '#b8a99a', mid: '#6e625a', lo: '#302927' },
+    { hi: '#c9a68a', mid: '#7c5848', lo: '#36221c' },
+    { hi: '#9fb0be', mid: '#596674', lo: '#262e38' },
+  ];
+  const pal = shadePalette[(rock.shade || 0) % shadePalette.length];
+
+  c.save();
+  c.translate(rock.dx, rock.dy);
+  c.rotate(rock.rot || 0);
+
+  const tracePoly = () => {
+    c.beginPath();
+    c.moveTo(verts[0].x, verts[0].y);
+    for (let i = 1; i < verts.length; i++) c.lineTo(verts[i].x, verts[i].y);
+    c.closePath();
+  };
+
+  // Base sunlit-to-shadowed body fill
+  const lx = sunDir.x * rock.size * 0.65;
+  const ly = sunDir.y * rock.size * 0.65;
+  const grad = c.createLinearGradient(lx, ly, -lx, -ly);
+  grad.addColorStop(0, pal.hi);
+  grad.addColorStop(0.48, pal.mid);
+  grad.addColorStop(1, pal.lo);
+
+  tracePoly();
+  c.fillStyle = grad;
+  c.fill();
+
+  // Clip interior for beveled facets, craters, and crystal veins
+  c.save();
+  tracePoly();
+  c.clip();
+
+  // Sunlit ridge bevel facet
+  c.fillStyle = 'rgba(255, 238, 212, 0.22)';
+  c.beginPath();
+  c.moveTo(verts[0].x, verts[0].y);
+  c.lineTo(verts[1].x, verts[1].y);
+  c.lineTo(verts[Math.min(2, verts.length - 1)].x * 0.45, verts[Math.min(2, verts.length - 1)].y * 0.45);
+  c.lineTo(-rock.size * 0.12, -rock.size * 0.08);
+  c.closePath();
+  c.fill();
+
+  // Deep shadow bevel facet
+  const lastIdx = verts.length - 1;
+  c.fillStyle = 'rgba(10, 12, 22, 0.42)';
+  c.beginPath();
+  c.moveTo(verts[Math.floor(verts.length * 0.5)].x, verts[Math.floor(verts.length * 0.5)].y);
+  c.lineTo(verts[Math.floor(verts.length * 0.72)].x, verts[Math.floor(verts.length * 0.72)].y);
+  c.lineTo(verts[lastIdx].x, verts[lastIdx].y);
+  c.lineTo(0, 0);
+  c.closePath();
+  c.fill();
+
+  // Subtle surface impact craters
+  const craters = rock.craters && rock.craters.length
+    ? rock.craters
+    : [{ cx: -rock.size * 0.22, cy: rock.size * 0.16, cr: rock.size * 0.22 }];
+  for (const cr of craters) {
+    c.fillStyle = 'rgba(14, 15, 24, 0.44)';
+    c.beginPath();
+    c.arc(cr.cx, cr.cy, cr.cr, 0, TAU);
+    c.fill();
+    c.strokeStyle = 'rgba(255, 240, 215, 0.25)';
+    c.lineWidth = 0.85;
+    c.beginPath();
+    c.arc(cr.cx, cr.cy, cr.cr, -Math.PI * 0.85, Math.PI * 0.12);
+    c.stroke();
+  }
+
+  // Glowing amber or cyan crystal veins
+  if (rock.hasCrystal) {
+    const veinColor = rock.crystalColor || '#ffd068';
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.strokeStyle = veinColor;
+    c.lineWidth = Math.max(1.2, rock.size * 0.11);
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(-rock.size * 0.48, -rock.size * 0.15);
+    c.lineTo(-rock.size * 0.05, rock.size * 0.08);
+    c.lineTo(rock.size * 0.42, -rock.size * 0.22);
+    c.moveTo(-rock.size * 0.05, rock.size * 0.08);
+    c.lineTo(rock.size * 0.26, rock.size * 0.36);
+    c.stroke();
+
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = 0.75;
+    c.stroke();
+    c.restore();
+  }
+  c.restore();
+
+  // Crisp outer rim contour (tinted slightly on crystal-bearing asteroids)
+  tracePoly();
+  c.strokeStyle = rock.rimTint || 'rgba(255, 232, 206, 0.34)';
+  c.lineWidth = rock.hasCrystal ? 1.05 : 0.9;
+  c.stroke();
+
+  // External crystal gleam halo + subtle crystalline glint dot
+  if (rock.hasCrystal) {
+    const veinColor = rock.crystalColor || '#ffd068';
+    const isCyan = veinColor.toLowerCase().includes('5f') || veinColor.toLowerCase().includes('6') || veinColor.toLowerCase().includes('7');
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    const glowR = rock.size * 0.88;
+    const g = c.createRadialGradient(rock.size * 0.14, -rock.size * 0.05, 0, rock.size * 0.14, -rock.size * 0.05, glowR);
+    g.addColorStop(0, isCyan ? 'rgba(130, 252, 255, 0.54)' : 'rgba(255, 224, 124, 0.56)');
+    g.addColorStop(0.48, isCyan ? 'rgba(64, 224, 255, 0.18)' : 'rgba(255, 168, 62, 0.18)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(rock.size * 0.14, -rock.size * 0.05, glowR, 0, TAU);
+    c.fill();
+    c.restore();
+  }
+
+  c.restore();
 }
 
-export function renderDunePlanet(c,b,t){
-  const r=b.radius||52,[lx,ly]=ldir(b);
-  at(c,b.x,b.y,()=>{
-    gl(c,0,0,r*.84,r*1.44,[[0,'#f4a25657'],[.6,'#c05c2e1f'],[1,'#0000']]);
-    clipD(c,r,()=>{
-      c.fillStyle=rg(c,lx*r*.4,ly*r*.4,r*.1,0,0,r,[[0,'#f7c17c'],[.48,'#d47c42'],[.84,'#8c3b20'],[1,'#3d150c']]);c.fillRect(-r,-r,r*2,r*2);
-      ['#f4ba74','#df8d4c','#be6030','#eba860','#c76934','#9e4522','#dc8847'].forEach((col,i)=>{const dy=(-.75+i*.25)*r;c.strokeStyle=col;c.lineWidth=r*.13;c.beginPath();c.moveTo(-r*1.1,dy);c.bezierCurveTo(-r*.35,dy-r*.16,r*.35,dy+r*.18,r*1.1,dy-r*.06);c.stroke();c.strokeStyle='#ffe0ae57';c.lineWidth=1.3;c.beginPath();c.moveTo(-r*1.05,dy-r*.04);c.bezierCurveTo(-r*.35,dy-r*.2,r*.35,dy+r*.14,r*1.05,dy-r*.1);c.stroke();});
-      c.lineCap='round';pl(c,[[-.56,-.18],[-.12,-.04],[.26,-.16],[.62,.04]],r,null,'#48160cb8',Math.max(2.6,r*.075));pl(c,[[-.28,.38],[.18,.28],[.48,.44]],r,null,'#48160cb8',Math.max(1.8,r*.05));
-      el(c,r*.12,-r*.1,r*.65,r*.22,-.22,`rgba(255,208,140,${.14+S(t*.7)*.04})`);termRim(c,r,lx,ly,'#ffc478','#160806c7',.85);
-    });
-  });
+export function renderCentralStar(c, star, t = 0) {
+  if (!star) return;
+  const r = star.radius || 118;
+  const corona = star.coronaRadius || r * 2.0;
+
+  c.save();
+  c.translate(star.x || 0, star.y || 0);
+
+  // Hydrogen scoop range indicator ring
+  if (star.scoopRadius) {
+    c.save();
+    c.strokeStyle = 'rgba(255, 212, 114, 0.24)';
+    c.lineWidth = 1.4;
+    c.setLineDash([8, 8]);
+    c.beginPath();
+    c.arc(0, 0, star.scoopRadius, 0, TAU);
+    c.stroke();
+    c.restore();
+  }
+
+  // Outer multi-layer corona bloom
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  const bloom = c.createRadialGradient(0, 0, r * 0.5, 0, 0, corona * 1.45);
+  bloom.addColorStop(0, 'rgba(255, 245, 198, 0.92)');
+  bloom.addColorStop(0.32, 'rgba(255, 186, 78, 0.52)');
+  bloom.addColorStop(0.64, 'rgba(242, 110, 36, 0.20)');
+  bloom.addColorStop(1, 'rgba(242, 80, 20, 0)');
+  c.fillStyle = bloom;
+  c.beginPath();
+  c.arc(0, 0, corona * 1.45, 0, TAU);
+  c.fill();
+
+  // Subtle radial solar corona streamers
+  for (let i = 0; i < 12; i++) {
+    const sa = (i / 12) * TAU + t * 0.03;
+    const sLen = corona * (1.05 + (i % 3) * 0.16);
+    const sg = c.createLinearGradient(Math.cos(sa) * r * 0.9, Math.sin(sa) * r * 0.9, Math.cos(sa) * sLen, Math.sin(sa) * sLen);
+    sg.addColorStop(0, 'rgba(255, 224, 134, 0.28)');
+    sg.addColorStop(0.55, 'rgba(255, 148, 52, 0.10)');
+    sg.addColorStop(1, 'rgba(255, 112, 32, 0)');
+    c.fillStyle = sg;
+    c.beginPath();
+    c.moveTo(Math.cos(sa - 0.06) * r * 0.92, Math.sin(sa - 0.06) * r * 0.92);
+    c.lineTo(Math.cos(sa) * sLen, Math.sin(sa) * sLen);
+    c.lineTo(Math.cos(sa + 0.06) * r * 0.92, Math.sin(sa + 0.06) * r * 0.92);
+    c.closePath();
+    c.fill();
+  }
+
+  // Animated coronal prominence arches
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU + t * (i % 2 ? 0.08 : -0.06);
+    const pulse = 0.85 + 0.25 * Math.sin(t * 2.2 + i * 1.7);
+    const a1 = a - 0.16;
+    const a2 = a + 0.16;
+    const peakR = r * (1.22 + (i % 3) * 0.12 * pulse);
+    c.strokeStyle = i % 2 ? 'rgba(255, 198, 96, 0.42)' : 'rgba(255, 134, 52, 0.34)';
+    c.lineWidth = 3.2;
+    c.beginPath();
+    c.moveTo(Math.cos(a1) * r * 0.96, Math.sin(a1) * r * 0.96);
+    c.quadraticCurveTo(Math.cos(a) * peakR, Math.sin(a) * peakR, Math.cos(a2) * r * 0.96, Math.sin(a2) * r * 0.96);
+    c.stroke();
+  }
+  c.restore();
+
+  // Incandescent photosphere sphere with warm convective limb darkening
+  const core = c.createRadialGradient(-r * 0.18, -r * 0.18, r * 0.06, 0, 0, r);
+  core.addColorStop(0, '#fffef2');
+  core.addColorStop(0.36, '#ffe694');
+  core.addColorStop(0.72, '#f8a23d');
+  core.addColorStop(0.92, '#df6322');
+  core.addColorStop(1, '#b63c16');
+  c.fillStyle = core;
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.fill();
+
+  // Subtle solar convection cells
+  c.save();
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.clip();
+  for (let i = 0; i < 14; i++) {
+    const ang = i * 2.39996 + t * 0.05;
+    const dist = r * (0.2 + 0.65 * ((i * 0.37) % 1));
+    const cellR = r * (0.12 + (i % 4) * 0.045);
+    c.fillStyle = i % 2 ? 'rgba(255, 250, 210, 0.20)' : 'rgba(220, 92, 28, 0.16)';
+    c.beginPath();
+    c.arc(Math.cos(ang) * dist, Math.sin(ang) * dist, cellR, 0, TAU);
+    c.fill();
+  }
+  c.restore();
+
+  c.restore();
 }
 
-export function renderOceanPlanet(c,b,t){
-  const r=b.radius||62,[lx,ly]=ldir(b);
-  at(c,b.x,b.y,()=>{
-    gl(c,0,0,r*.84,r*1.48,[[0,'#40d4ff5c'],[.55,'#2080e024'],[1,'#0000']]);
-    clipD(c,r,()=>{
-      c.fillStyle=rg(c,lx*r*.44,ly*r*.44,r*.08,0,0,r,[[0,'#36b8e8'],[.45,'#1567b5'],[.82,'#0a336b'],[1,'#041430']]);c.fillRect(-r,-r,r*2,r*2);
-      gl(c,lx*r*.42,ly*r*.42,0,r*.45,[[0,'#dafcff9e'],[.45,'#5ce0ff2e'],[1,'#0000']]);
-      for(const[x,y,rx,ry,rot]of[[-.32,-.18,.16,.08,-.4],[-.14,-.05,.11,.06,.2],[.24,.22,.21,.1,.35],[.42,.04,.13,.07,-.25],[-.05,.42,.15,.07,.15]]){el(c,x*r,y*r,rx*r*1.25,ry*r*1.25,rot,'#2ee0ce73');el(c,x*r,y*r,rx*r*.78,ry*r*.78,rot,'#256e5c');}
-      c.strokeStyle='#e8f8ffa3';c.lineCap='round';for(let i=0;i<4;i++){const cy=(-.52+i*.34)*r,sh=S(t*.35+i*1.7)*5;c.lineWidth=r*(.09-(i&1)*.025);c.beginPath();c.moveTo(-r*.85,cy+sh);c.bezierCurveTo(-r*.2,cy-r*.14,r*.25,cy+r*.16,r*.88,cy-sh);c.stroke();}
-      termRim(c,r,lx,ly,'#6ef2ff','#030e24c7',.9);
-      lite(c,()=>{const gp=.7+.3*S(t*2.2),na=Math.atan2(-ly,-lx);for(let i=0;i<6;i++){const a=na+(i-2.5)*.34,d=r*(.34+(i%3)*.18);gl(c,C(a)*d,S(a)*d,0,r*.16,[[0,`rgba(116,255,224,${.88*gp})`],[.5,`rgba(38,224,212,${.42*gp})`],[1,'#0000']]);}});
-    });
-    moon(c,b,t,'#dcebf8','#6a829c','#14203473');
-  });
-}
+/**
+ * Upgraded Ringed Gas Giant (「苍环」): micro-ringlets, Cassini gap shadow, planet shadow on back rings,
+ * glittering ice-shard sparkles, and swirling emerald storm eye.
+ */
+export function renderRingedPlanet(c, b, t = 0) {
+  const r = b.radius || 94;
+  const tilt = b.ringTilt ?? -0.3;
+  const sunDir = getSunDirection(b);
 
-export function renderAsteroidField(c,b,t){
-  const r=b.radius||84,rocks=b.rocks?.length?b.rocks:Array.from({length:18},(_,i)=>{const a=(i/18)*TAU+.2,d=r*(.28+((i*37)%10)*.068);return{dx:C(a)*d,dy:S(a)*d*.84,rot:i*.7,rotSpeed:i&1?-.25:.25,size:7+(i%4)*3.5,hasCrystal:i%3===0};});
-  at(c,b.x,b.y,()=>{
-    gl(c,0,0,r*.18,r*1.24,[[0,'#dcb27224'],[.65,'#8a76661a'],[1,'#0000']]);
-    c.setLineDash([4,8]);el(c,0,0,r*1.05,r*.86,-.25,null,'#dab88038',1.2);c.setLineDash([]);
-    rocks.forEach((rk,i)=>{
-      const sz=rk.size||10;at(c,rk.dx,rk.dy,()=>{
-        c.rotate((rk.rot||0)+t*(rk.rotSpeed||.2));
-        const pts=rk.verts?.length>=3?rk.verts.map((v)=>[v.x,v.y]):Array.from({length:6},(_,v)=>{const va=(v/6)*TAU,vr=sz*(v&1?.78:1);return[C(va)*vr,S(va)*vr];});
-        pl(c,pts,1,lg(c,-sz,-sz,sz,sz,[[0,'#a89a8c'],[.48,'#665b55'],[1,'#2b2424']]),'#d6c6b275',1.05,true);dc(c,-sz*.22,sz*.16,sz*.22,'#1a14168f');
-        if(rk.hasCrystal){const sh=.72+.28*S(t*3.1+i*1.9);pl(c,[[-.35,-.15],[.15,-.32],[.42,.08]],sz,null,`rgba(255,212,92,${sh})`,1.8);dc(c,sz*.15,-sz*.32,2.2,`rgba(255,245,190,${sh})`);}
-      });
-    });
-  });
-}
+  const drawRingLayer = (isFront) => {
+    c.save();
+    c.rotate(tilt);
 
-export function renderSpaceStation(c,b,t){
-  const r=b.radius||50;
-  at(c,b.x,b.y,()=>{
-    gl(c,0,0,r*.25,r*1.65,[[0,'#54e8ff42'],[.55,'#3698d61a'],[1,'#0000']]);
-    for(let w=0;w<4;w++){c.save();c.rotate((w*Math.PI)/2+Math.PI/4);c.fillStyle='#475c74';c.fillRect(r*.56,-2.5,r*.88,5);c.fillStyle=lg(c,r*.72,-12,r*1.4,12,[[0,'#16467a'],[.5,'#2570ad'],[1,'#123761']]);c.fillRect(r*.72,-12,r*.68,24);c.strokeStyle='#92d8f8';c.lineWidth=1.1;c.strokeRect(r*.72,-12,r*.68,24);for(let g=1;g<=3;g++)ln(c,r*(.72+g*.17),-12,r*(.72+g*.17),12,'#8ae0ff6b',.8);ln(c,r*.72,0,r*1.4,0,'#8ae0ff6b',.8);c.restore();}
-    c.save();c.rotate(t*.24);for(let s=0;s<6;s++){const a=(s/6)*TAU;ln(c,0,0,C(a)*r*.86,S(a)*r*.86,'#6f89a6',3.2);}
-    dc(c,0,0,r*.82,null,'#b4cce0',6.2);dc(c,0,0,r*.54,null,'#334c66',2.6);
-    for(let p=0;p<18;p++){const a=(p/18)*TAU;dc(c,C(a)*r*.82,S(a)*r*.82,1.8,p%3?'#7ef4ff':'#ffd778');}c.restore();
-    pl(c,Array.from({length:6},(_,h)=>[C((h/6)*TAU-Math.PI/6),S((h/6)*TAU-Math.PI/6)]),r*.38,lg(c,-r*.35,-r*.35,r*.35,r*.35,[[0,'#e2eef8'],[.55,'#7e99b5'],[1,'#314459']]),'#92e8ff',1.6,true);
-    dc(c,0,0,r*.14,'#6cf4ff');const bc=S(t*4.2)>0?'#ff6454':'#ff645440';dc(c,r*.82,0,3.2,bc);dc(c,-r*.82,0,3.2,bc);
-  });
-}
+    // Clip to back (y <= 0) or front (y >= 0) half of the inclined ring plane
+    c.beginPath();
+    if (isFront) {
+      c.rect(-r * 3.1, 0, r * 6.2, r * 2.6);
+    } else {
+      c.rect(-r * 3.1, -r * 2.6, r * 6.2, r * 2.6);
+    }
+    c.clip();
 
-export function renderPulsar(c,b,t){
-  const r=b.radius||50,jl=r*4.6;
-  at(c,b.x,b.y,()=>{
-    gl(c,0,0,r*.2,r*2.4,[[0,'#b6f0ffb8'],[.32,'#42aeff5c'],[.7,'#6248e81f'],[1,'#0000']]);
-    lite(c,()=>{
-      c.rotate(-.58+S(t*.9)*.08);
-      for(const sd of[-1,1])for(let l=1;l<=3;l++){c.strokeStyle=l===1?'#7ce8ff85':'#8476ff57';c.lineWidth=2.2-l*.4;c.beginPath();c.moveTo(0,-r*.28);c.bezierCurveTo(sd*r*(.95+l*.56),-r*(.72+l*.38),sd*r*(.95+l*.56),r*(.72+l*.38),0,r*.28);c.stroke();}
-      for(const d of[-1,1]){
-        pl(c,[[-r*.16,0],[-r*.62,d*jl],[r*.62,d*jl],[r*.16,0]],1,lg(c,0,0,0,d*jl,[[0,'#dafaffeb'],[.28,'#48c6ff94'],[.75,'#5460ff38'],[1,'#2a3ec800']]),null,1,true);
-        pl(c,[[-r*.06,0],[-r*.18,d*jl*.85],[r*.18,d*jl*.85],[r*.06,0]],1,lg(c,0,0,0,d*jl*.85,[[0,'#fffffff5'],[.45,'#9cf4ffb8'],[1,'#66d6ff00']]),null,1,true);
-        for(let k=0;k<4;k++){const ph=(t*1.45+k*.25)%1,pw=r*(.14+ph*.34);el(c,0,d*(r*.45+ph*jl*.82),pw,pw*.28,0,null,`rgba(202,250,255,${(1-ph)*.8})`,2.4);}
+    const flat = 0.31;
+    // Inner translucent C-ring, dense B-ring, Cassini division gap, crisp A-ring, outer gossamer F-ring
+    const ringlets = [
+      { rad: 1.24, w: 3.4, col: 'rgba(130, 216, 224, 0.18)' },
+      { rad: 1.31, w: 4.5, col: 'rgba(150, 232, 236, 0.28)' },
+      { rad: 1.39, w: 5.5, col: 'rgba(178, 245, 242, 0.42)' },
+      { rad: 1.47, w: 7.2, col: 'rgba(218, 248, 242, 0.62)' },
+      { rad: 1.55, w: 6.4, col: 'rgba(246, 226, 178, 0.56)' },
+      { rad: 1.63, w: 5.4, col: 'rgba(184, 246, 238, 0.54)' },
+      { rad: 1.70, w: 4.2, col: 'rgba(225, 250, 248, 0.46)' },
+      // Cassini gap around 1.77 - 1.84 (subtle dark shadow band)
+      { rad: 1.80, w: 5.6, col: 'rgba(8, 22, 36, 0.44)' },
+      // Outer A-ring with crisp icy ringlets
+      { rad: 1.90, w: 6.2, col: 'rgba(164, 238, 240, 0.54)' },
+      { rad: 1.98, w: 4.8, col: 'rgba(240, 224, 182, 0.48)' },
+      { rad: 2.06, w: 4.0, col: 'rgba(196, 248, 246, 0.42)' },
+      { rad: 2.13, w: 2.8, col: 'rgba(148, 232, 236, 0.34)' },
+      // Delicate outer F-ring
+      { rad: 2.25, w: 1.6, col: 'rgba(168, 248, 242, 0.36)' },
+    ];
+
+    for (let i = 0; i < ringlets.length; i++) {
+      const band = ringlets[i];
+      const rx = r * band.rad;
+      const ry = rx * flat;
+      c.strokeStyle = band.col;
+      c.lineWidth = Math.max(1.1, (band.w / 94) * r);
+      c.beginPath();
+      c.ellipse(0, 0, rx, ry, 0, 0, TAU);
+      c.stroke();
+    }
+
+    // Fine luminous micro-ringlet highlights
+    c.lineWidth = 0.8;
+    for (let i = 0; i < 8; i++) {
+      const frac = 1.35 + i * 0.11;
+      if (frac > 1.75 && frac < 1.85) continue;
+      const rx = r * frac;
+      c.strokeStyle = i % 2 ? 'rgba(255, 248, 224, 0.24)' : 'rgba(128, 255, 244, 0.24)';
+      c.beginPath();
+      c.ellipse(0, 0, rx, rx * flat, 0, 0, TAU);
+      c.stroke();
+    }
+
+    // Cast planet's curved shadow across the back rings opposite starlight
+    if (!isFront) {
+      const cosT = Math.cos(-tilt);
+      const sinT = Math.sin(-tilt);
+      const shX = -(sunDir.x * cosT - sunDir.y * sinT);
+      const shY = -(sunDir.x * sinT + sunDir.y * cosT);
+      const shAng = Math.atan2(shY, shX);
+      c.save();
+      c.fillStyle = 'rgba(2, 8, 20, 0.72)';
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.arc(0, 0, r * 2.38, shAng - 0.38, shAng + 0.38);
+      c.closePath();
+      c.fill();
+      c.restore();
+    }
+
+    // Glittering ice-shard sparkles along sunlit ring edges
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 22; i++) {
+      const a = (isFront ? 0.12 : Math.PI + 0.12) + ((i * 0.43 + 0.2) % (Math.PI - 0.24));
+      const rr = r * (1.36 + ((i * 0.31) % 0.84));
+      if (rr > r * 1.75 && rr < r * 1.85) continue;
+      const sx = Math.cos(a) * rr;
+      const sy = Math.sin(a) * rr * flat;
+      const tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 2.8 + i * 1.9));
+      const spR = (1.1 + (i % 3) * 0.55) * tw;
+      c.globalAlpha = tw * 0.88;
+      c.fillStyle = i % 3 === 0 ? '#ffe9a8' : '#e6ffff';
+      c.beginPath();
+      c.arc(sx, sy, spR, 0, TAU);
+      c.fill();
+      if (i % 4 === 0) {
+        c.strokeStyle = 'rgba(220, 255, 252, 0.75)';
+        c.lineWidth = 0.75;
+        c.beginPath();
+        c.moveTo(sx - spR * 2.4, sy);
+        c.lineTo(sx + spR * 2.4, sy);
+        c.moveTo(sx, sy - spR * 2.4);
+        c.lineTo(sx, sy + spR * 2.4);
+        c.stroke();
       }
-      el(c,0,0,r*1.15,r*.32,0,null,'#7ce0ff8f',3.2);gl(c,0,0,0,r*.72,[[0,'#fff'],[.32,'#c8f8ff'],[.65,'#4bb6ff'],[1,'#4282ff00']]);
+    }
+    c.restore();
+
+    c.restore();
+  };
+
+  c.save();
+  c.translate(b.x || 0, b.y || 0);
+
+  drawAtmosphericHalo(c, r, 'rgba(84, 236, 220, 0.38)', 'rgba(32, 134, 168, 0.14)');
+  drawRingLayer(false);
+
+  // Gas giant globe
+  const baseGrad = c.createRadialGradient(sunDir.x * r * 0.35, sunDir.y * r * 0.35, r * 0.12, 0, 0, r);
+  baseGrad.addColorStop(0, '#8ff5e6');
+  baseGrad.addColorStop(0.42, '#40bfa9');
+  baseGrad.addColorStop(0.78, '#1e6e80');
+  baseGrad.addColorStop(1, '#0d2b44');
+  c.fillStyle = baseGrad;
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.fill();
+
+  // Flowing atmospheric cloud bands & swirling emerald storm eye
+  c.save();
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.clip();
+  c.rotate(tilt);
+
+  const bands = [
+    { y: -0.68, h: 0.14, col: 'rgba(176, 252, 242, 0.32)' },
+    { y: -0.45, h: 0.17, col: 'rgba(26, 98, 122, 0.38)' },
+    { y: -0.22, h: 0.15, col: 'rgba(116, 240, 220, 0.34)' },
+    { y: -0.02, h: 0.16, col: 'rgba(246, 214, 146, 0.24)' },
+    { y: 0.20, h: 0.19, col: 'rgba(32, 124, 138, 0.40)' },
+    { y: 0.44, h: 0.16, col: 'rgba(146, 244, 228, 0.30)' },
+    { y: 0.66, h: 0.16, col: 'rgba(16, 62, 92, 0.42)' },
+  ];
+  for (let i = 0; i < bands.length; i++) {
+    const bd = bands[i];
+    const y0 = bd.y * r;
+    const bh = bd.h * r;
+    c.fillStyle = bd.col;
+    c.beginPath();
+    c.moveTo(-r * 1.2, y0 - bh * 0.5);
+    c.bezierCurveTo(-r * 0.4, y0 - bh * 0.85, r * 0.4, y0 + bh * 0.35, r * 1.2, y0 - bh * 0.45);
+    c.lineTo(r * 1.2, y0 + bh * 0.55);
+    c.bezierCurveTo(r * 0.4, y0 + bh * 0.95, -r * 0.4, y0 - bh * 0.15, -r * 1.2, y0 + bh * 0.55);
+    c.closePath();
+    c.fill();
+  }
+
+  // Swirling emerald storm eye
+  const eyeX = r * 0.24;
+  const eyeY = r * 0.16;
+  const eyeRx = r * 0.24;
+  const eyeRy = r * 0.14;
+  const eyeG = c.createRadialGradient(eyeX, eyeY, eyeRy * 0.1, eyeX, eyeY, eyeRx);
+  eyeG.addColorStop(0, '#e8fff9');
+  eyeG.addColorStop(0.32, '#4cf2c8');
+  eyeG.addColorStop(0.7, '#198d84');
+  eyeG.addColorStop(1, 'rgba(18, 86, 102, 0)');
+  c.fillStyle = eyeG;
+  c.beginPath();
+  c.ellipse(eyeX, eyeY, eyeRx, eyeRy, -0.14, 0, TAU);
+  c.fill();
+
+  // Counter-rotating storm spiral filaments + warm golden outer eyewall rim
+  c.strokeStyle = 'rgba(248, 224, 166, 0.34)';
+  c.lineWidth = Math.max(1.0, r * 0.016);
+  c.beginPath();
+  c.ellipse(eyeX, eyeY, eyeRx * 0.94, eyeRy * 0.92, -0.14, 0, TAU);
+  c.stroke();
+
+  c.strokeStyle = 'rgba(232, 255, 248, 0.68)';
+  c.lineWidth = Math.max(1.2, r * 0.02);
+  for (let s = 0; s < 2; s++) {
+    const offset = s * Math.PI + t * 0.35;
+    c.beginPath();
+    for (let k = 0; k <= 14; k++) {
+      const f = k / 14;
+      const a = offset + f * Math.PI * 1.65;
+      const px = eyeX + Math.cos(a) * eyeRx * (0.18 + f * 0.72);
+      const py = eyeY + Math.sin(a) * eyeRy * (0.18 + f * 0.72);
+      if (k === 0) c.moveTo(px, py);
+      else c.lineTo(px, py);
+    }
+    c.stroke();
+  }
+  c.restore();
+
+  drawTerminatorShade(c, r, sunDir, 'rgba(154, 254, 244, 0.50)');
+  drawRingLayer(true);
+  drawOrbitingMoon(c, b, t, sunDir);
+
+  c.restore();
+}
+
+export function renderFrostPlanet(c, b, t = 0) {
+  const r = b.radius || 56;
+  const sunDir = getSunDirection(b);
+
+  c.save();
+  c.translate(b.x || 0, b.y || 0);
+
+  drawAtmosphericHalo(c, r, 'rgba(104, 236, 255, 0.42)', 'rgba(54, 152, 224, 0.14)');
+
+  // Frost globe
+  const g = c.createRadialGradient(sunDir.x * r * 0.36, sunDir.y * r * 0.36, r * 0.08, 0, 0, r);
+  g.addColorStop(0, '#eefaff');
+  g.addColorStop(0.45, '#8ad4f5');
+  g.addColorStop(0.82, '#3474a8');
+  g.addColorStop(1, '#123055');
+  c.fillStyle = g;
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.fill();
+
+  // Ice fracture lines & methane basins inside globe
+  c.save();
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.clip();
+
+  // Frozen polar sheet
+  c.fillStyle = 'rgba(235, 252, 255, 0.38)';
+  c.beginPath();
+  c.ellipse(0, -r * 0.78, r * 0.85, r * 0.36, -0.1, 0, TAU);
+  c.fill();
+
+  // Liquid methane basins with subtle luminous turquoise sheen
+  for (const feat of (b.features || []).slice(0, 4)) {
+    const bx = feat.x * r * 0.75;
+    const by = feat.y * r * 0.75;
+    const rx = feat.r * r * 0.85;
+    const ry = feat.r * r * 0.48;
+    c.fillStyle = 'rgba(22, 114, 166, 0.50)';
+    c.beginPath();
+    c.ellipse(bx, by, rx, ry, feat.angle, 0, TAU);
+    c.fill();
+    c.strokeStyle = 'rgba(128, 248, 255, 0.42)';
+    c.lineWidth = 0.85;
+    c.stroke();
+  }
+
+  // Translucent cyan-indigo glacial fissures + frosted specular lip
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+  c.strokeStyle = 'rgba(18, 62, 112, 0.56)';
+  c.lineWidth = 2.0;
+  c.beginPath();
+  c.moveTo(-r * 0.65, -r * 0.15);
+  c.lineTo(-r * 0.12, r * 0.04);
+  c.lineTo(r * 0.38, -r * 0.24);
+  c.moveTo(-r * 0.12, r * 0.04);
+  c.lineTo(r * 0.22, r * 0.48);
+  c.stroke();
+
+  c.strokeStyle = 'rgba(196, 250, 255, 0.72)';
+  c.lineWidth = 0.95;
+  c.beginPath();
+  c.moveTo(-r * 0.65 + 0.9, -r * 0.15 - 0.8);
+  c.lineTo(-r * 0.12 + 0.9, r * 0.04 - 0.8);
+  c.lineTo(r * 0.38 + 0.9, -r * 0.24 - 0.8);
+  c.moveTo(-r * 0.12 + 0.9, r * 0.04 - 0.8);
+  c.lineTo(r * 0.22 + 0.9, r * 0.48 - 0.8);
+  c.stroke();
+  c.restore();
+
+  drawTerminatorShade(c, r, sunDir, 'rgba(148, 246, 255, 0.52)');
+
+  // Dual-layered glowing northern aurora curtain ribbons hugging the upper limb
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  const wave = Math.sin(t * 2.1 + (b.pulsePhase || 0)) * 3;
+  const aur = c.createLinearGradient(-r * 0.7, -r * 0.9, r * 0.7, -r * 0.5);
+  aur.addColorStop(0, 'rgba(72, 255, 212, 0)');
+  aur.addColorStop(0.35, 'rgba(76, 255, 214, 0.68)');
+  aur.addColorStop(0.65, 'rgba(130, 128, 255, 0.58)');
+  aur.addColorStop(1, 'rgba(180, 108, 255, 0)');
+  c.strokeStyle = aur;
+  c.lineWidth = Math.max(3, r * 0.11);
+  c.lineCap = 'round';
+  c.beginPath();
+  c.moveTo(-r * 0.74, -r * 0.52 + wave);
+  c.quadraticCurveTo(0, -r * 1.18 - wave, r * 0.72, -r * 0.58 + wave * 0.5);
+  c.stroke();
+
+  c.strokeStyle = 'rgba(136, 255, 232, 0.42)';
+  c.lineWidth = Math.max(1.5, r * 0.05);
+  c.beginPath();
+  c.moveTo(-r * 0.58, -r * 0.68 - wave * 0.5);
+  c.quadraticCurveTo(r * 0.06, -r * 1.28 + wave * 0.6, r * 0.60, -r * 0.72 - wave * 0.4);
+  c.stroke();
+  c.restore();
+
+  drawOrbitingMoon(c, b, t, sunDir);
+  c.restore();
+}
+
+export function renderDunePlanet(c, b, t = 0) {
+  const r = b.radius || 52;
+  const sunDir = getSunDirection(b);
+
+  c.save();
+  c.translate(b.x || 0, b.y || 0);
+
+  drawAtmosphericHalo(c, r, 'rgba(245, 162, 92, 0.38)', 'rgba(176, 78, 36, 0.12)');
+
+  const g = c.createRadialGradient(sunDir.x * r * 0.36, sunDir.y * r * 0.36, r * 0.08, 0, 0, r);
+  g.addColorStop(0, '#ffdca6');
+  g.addColorStop(0.46, '#e2884c');
+  g.addColorStop(0.84, '#923d1e');
+  g.addColorStop(1, '#3d170f');
+  c.fillStyle = g;
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.fill();
+
+  // Wind-carved red sandstone dunes & deep rust canyon rifts
+  c.save();
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.clip();
+  for (let i = -3; i <= 3; i++) {
+    const yy = i * r * 0.25;
+    c.strokeStyle = i % 2 === 0 ? 'rgba(255, 224, 168, 0.28)' : 'rgba(112, 38, 16, 0.36)';
+    c.lineWidth = r * 0.12;
+    c.beginPath();
+    c.moveTo(-r * 1.1, yy);
+    c.bezierCurveTo(-r * 0.35, yy - r * 0.14, r * 0.35, yy + r * 0.14, r * 1.1, yy - r * 0.05);
+    c.stroke();
+  }
+  // Exposed hematite canyon scar with sunlit sand lip
+  c.strokeStyle = 'rgba(66, 20, 10, 0.58)';
+  c.lineWidth = Math.max(1.8, r * 0.055);
+  c.lineCap = 'round';
+  c.beginPath();
+  c.moveTo(-r * 0.52, r * 0.14);
+  c.lineTo(-r * 0.08, -r * 0.06);
+  c.lineTo(r * 0.44, r * 0.08);
+  c.stroke();
+  c.strokeStyle = 'rgba(255, 214, 148, 0.38)';
+  c.lineWidth = 1.0;
+  c.beginPath();
+  c.moveTo(-r * 0.52, r * 0.12);
+  c.lineTo(-r * 0.08, -r * 0.08);
+  c.lineTo(r * 0.44, r * 0.06);
+  c.stroke();
+  c.restore();
+
+  drawTerminatorShade(c, r, sunDir, 'rgba(255, 210, 138, 0.48)');
+  c.restore();
+}
+
+export function renderOceanPlanet(c, b, t = 0) {
+  const r = b.radius || 62;
+  const sunDir = getSunDirection(b);
+
+  c.save();
+  c.translate(b.x || 0, b.y || 0);
+
+  drawAtmosphericHalo(c, r, 'rgba(72, 204, 255, 0.44)', 'rgba(28, 110, 212, 0.15)');
+
+  const g = c.createRadialGradient(sunDir.x * r * 0.35, sunDir.y * r * 0.35, r * 0.08, 0, 0, r);
+  g.addColorStop(0, '#6ed8ff');
+  g.addColorStop(0.45, '#2b7bd6');
+  g.addColorStop(0.82, '#123c7a');
+  g.addColorStop(1, '#071a3c');
+  c.fillStyle = g;
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.fill();
+
+  c.save();
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.clip();
+
+  // Bioluminescent tidal island chains + specular ocean gleam
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  const spec = c.createRadialGradient(sunDir.x * r * 0.42, sunDir.y * r * 0.42, 0, sunDir.x * r * 0.42, sunDir.y * r * 0.42, r * 0.42);
+  spec.addColorStop(0, 'rgba(216, 250, 255, 0.32)');
+  spec.addColorStop(1, 'rgba(72, 198, 255, 0)');
+  c.fillStyle = spec;
+  c.beginPath();
+  c.arc(sunDir.x * r * 0.42, sunDir.y * r * 0.42, r * 0.42, 0, TAU);
+  c.fill();
+
+  const pulse = 0.72 + 0.28 * Math.sin(t * 2.2 + (b.pulsePhase || 0));
+  for (const feat of (b.features || []).slice(0, 6)) {
+    const fx = feat.x * r * 0.72;
+    const fy = feat.y * r * 0.72;
+    const gr = feat.r * r * 0.74;
+    const bg = c.createRadialGradient(fx, fy, 0, fx, fy, gr);
+    bg.addColorStop(0, `rgba(116, 255, 232, ${0.64 * pulse})`);
+    bg.addColorStop(0.5, `rgba(48, 224, 218, ${0.26 * pulse})`);
+    bg.addColorStop(1, 'rgba(42, 214, 212, 0)');
+    c.fillStyle = bg;
+    c.beginPath();
+    c.arc(fx, fy, gr, 0, TAU);
+    c.fill();
+  }
+  c.restore();
+
+  // Swirling white oceanic cloud wisps
+  c.strokeStyle = 'rgba(225, 245, 255, 0.34)';
+  c.lineWidth = r * 0.09;
+  c.lineCap = 'round';
+  c.beginPath();
+  c.arc(-r * 0.18, -r * 0.22, r * 0.55, 0.2, 1.9);
+  c.moveTo(r * 0.55, r * 0.15);
+  c.arc(r * 0.15, r * 0.22, r * 0.42, -0.2, 1.45);
+  c.stroke();
+  c.restore();
+
+  drawTerminatorShade(c, r, sunDir, 'rgba(116, 238, 255, 0.50)');
+  drawOrbitingMoon(c, b, t, sunDir);
+  c.restore();
+}
+
+export function renderLavaPlanet(c, b, t = 0) {
+  const r = b.radius || 60;
+  const sunDir = getSunDirection(b);
+  const pulse = 0.80 + 0.20 * Math.sin(t * 2.6 + (b.pulsePhase || 0));
+
+  c.save();
+  c.translate(b.x || 0, b.y || 0);
+
+  // Warm atmospheric thermal rim halo (deep crimson -> molten amber)
+  drawAtmosphericHalo(c, r, 'rgba(255, 108, 36, 0.56)', 'rgba(182, 34, 14, 0.18)');
+
+  // Layered dark obsidian & basalt volcanic crust
+  const g = c.createRadialGradient(sunDir.x * r * 0.34, sunDir.y * r * 0.34, r * 0.08, 0, 0, r);
+  g.addColorStop(0, '#5a3634');
+  g.addColorStop(0.38, '#321c22');
+  g.addColorStop(0.76, '#1b0f14');
+  g.addColorStop(1, '#0d060a');
+  c.fillStyle = g;
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.fill();
+
+  // Clip interior for layered basalt tectonic plates, branching jagged magma rifts, and calderas
+  c.save();
+  c.beginPath();
+  c.arc(0, 0, r, 0, TAU);
+  c.clip();
+
+  // Layered dark basalt crust plates with beveled tectonic edges
+  const basaltPlates = [
+    [[-0.95, -0.85], [-0.24, -0.82], [-0.34, -0.24], [-0.56, -0.10], [-0.92, -0.22]],
+    [[-0.22, -0.82], [0.58, -0.88], [0.46, -0.08], [0.18, -0.18], [-0.10, -0.04], [-0.30, -0.26]],
+    [[-0.90, -0.14], [-0.58, -0.04], [-0.64, 0.24], [-0.46, 0.52], [-0.88, 0.62]],
+    [[-0.50, 0.02], [-0.12, 0.02], [-0.26, 0.24], [-0.16, 0.52], [-0.42, 0.78], [-0.62, 0.30]],
+    [[0.22, -0.12], [0.88, -0.12], [0.86, 0.16], [0.58, 0.24], [0.34, 0.12]],
+    [[0.34, 0.18], [0.88, 0.24], [0.68, 0.86], [0.36, 0.72], [0.18, 0.42]],
+  ];
+  for (let i = 0; i < basaltPlates.length; i++) {
+    const poly = basaltPlates[i];
+    c.fillStyle = i % 2 === 0 ? 'rgba(18, 9, 13, 0.64)' : 'rgba(34, 18, 22, 0.48)';
+    c.strokeStyle = 'rgba(148, 44, 20, 0.32)';
+    c.lineWidth = 1.2;
+    c.beginPath();
+    poly.forEach(([px, py], idx) => {
+      if (idx === 0) c.moveTo(px * r, py * r);
+      else c.lineTo(px * r, py * r);
     });
-  });
+    c.closePath();
+    c.fill();
+    c.stroke();
+  }
+
+  // Subtle smoky basalt highland patches for crusty depth
+  for (const [px, py, pr] of [[-0.42, -0.44, 0.22], [0.44, -0.42, 0.20], [-0.06, 0.62, 0.24], [0.52, 0.48, 0.21]]) {
+    const pg = c.createRadialGradient(px * r, py * r, 0, px * r, py * r, pr * r);
+    pg.addColorStop(0, 'rgba(68, 38, 36, 0.34)');
+    pg.addColorStop(1, 'rgba(14, 7, 10, 0)');
+    c.fillStyle = pg;
+    c.beginPath();
+    c.arc(px * r, py * r, pr * r, 0, TAU);
+    c.fill();
+  }
+
+  c.globalCompositeOperation = 'lighter';
+
+  // Primary jagged tectonic magma rift networks
+  const primaryRifts = [
+    [[-0.92, -0.20], [-0.72, -0.14], [-0.56, -0.09], [-0.44, -0.19], [-0.34, -0.24], [-0.20, -0.11], [-0.10, -0.02], [0.05, -0.10], [0.18, -0.18], [0.34, -0.09], [0.46, -0.04], [0.64, -0.13], [0.86, -0.15]],
+    [[-0.34, -0.24], [-0.28, -0.39], [-0.21, -0.52], [-0.11, -0.64], [-0.02, -0.82]],
+    [[-0.10, -0.02], [-0.19, 0.11], [-0.26, 0.22], [-0.18, 0.36], [-0.14, 0.48], [-0.28, 0.63], [-0.40, 0.82]],
+    [[0.18, -0.18], [0.26, -0.02], [0.32, 0.14], [0.22, 0.28], [0.16, 0.42], [0.27, 0.58], [0.38, 0.78]],
+    [[0.32, 0.14], [0.46, 0.22], [0.60, 0.26], [0.74, 0.19], [0.89, 0.16]],
+    [[-0.56, -0.09], [-0.63, 0.08], [-0.66, 0.24], [-0.55, 0.37], [-0.46, 0.50], [-0.56, 0.68]],
+  ];
+
+  // Secondary delicate branching magma tributary cracks
+  const tributaryRifts = [
+    [[-0.21, -0.52], [-0.42, -0.56], [-0.60, -0.46]],
+    [[0.46, -0.04], [0.54, -0.28], [0.44, -0.52]],
+    [[-0.14, 0.48], [0.02, 0.56], [0.16, 0.42]],
+    [[0.60, 0.26], [0.66, 0.48], [0.52, 0.66]],
+    [[-0.26, 0.22], [-0.44, 0.20], [-0.66, 0.24]],
+  ];
+
+  const traceChains = (chains) => {
+    c.beginPath();
+    for (const chain of chains) {
+      chain.forEach(([fx, fy], idx) => {
+        if (idx === 0) c.moveTo(fx * r, fy * r);
+        else c.lineTo(fx * r, fy * r);
+      });
+    }
+  };
+
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+
+  // Layer 1: Wide molten crimson thermal halo
+  c.strokeStyle = `rgba(218, 36, 12, ${0.46 * pulse})`;
+  c.lineWidth = r * 0.145;
+  traceChains(primaryRifts);
+  c.stroke();
+
+  c.strokeStyle = `rgba(210, 40, 14, ${0.34 * pulse})`;
+  c.lineWidth = r * 0.078;
+  traceChains(tributaryRifts);
+  c.stroke();
+
+  // Layer 2: Vivid molten orange-red lava bed
+  c.strokeStyle = `rgba(255, 96, 22, ${0.88 * pulse})`;
+  c.lineWidth = r * 0.058;
+  traceChains(primaryRifts);
+  c.stroke();
+
+  c.strokeStyle = `rgba(255, 108, 28, ${0.72 * pulse})`;
+  c.lineWidth = r * 0.028;
+  traceChains(tributaryRifts);
+  c.stroke();
+
+  // Layer 3: Incandescent golden-amber lava channel
+  c.strokeStyle = `rgba(255, 206, 72, ${0.95 * pulse})`;
+  c.lineWidth = Math.max(1.2, r * 0.024);
+  traceChains(primaryRifts);
+  c.stroke();
+
+  c.strokeStyle = `rgba(255, 214, 96, ${0.82 * pulse})`;
+  c.lineWidth = Math.max(0.85, r * 0.012);
+  traceChains(tributaryRifts);
+  c.stroke();
+
+  // Layer 4: White-hot core filaments along the hottest rift spines
+  c.strokeStyle = `rgba(255, 250, 214, ${0.90 * pulse})`;
+  c.lineWidth = Math.max(0.75, r * 0.011);
+  traceChains(primaryRifts.slice(0, 4));
+  c.stroke();
+
+  // Glowing volcanic caldera vents & magma junctions
+  const calderas = [
+    [-0.10, -0.02, 0.21],
+    [0.18, -0.18, 0.17],
+    [0.32, 0.14, 0.17],
+    [-0.34, -0.24, 0.15],
+    [-0.26, 0.22, 0.15],
+    [-0.56, -0.09, 0.13],
+    [0.16, 0.42, 0.13],
+  ];
+  for (const [hx, hy, hr] of calderas) {
+    const hg = c.createRadialGradient(hx * r, hy * r, 0, hx * r, hy * r, hr * r);
+    hg.addColorStop(0, `rgba(255, 252, 212, ${0.96 * pulse})`);
+    hg.addColorStop(0.28, `rgba(255, 168, 48, ${0.72 * pulse})`);
+    hg.addColorStop(0.68, `rgba(226, 52, 16, ${0.28 * pulse})`);
+    hg.addColorStop(1, 'rgba(190, 28, 10, 0)');
+    c.fillStyle = hg;
+    c.beginPath();
+    c.arc(hx * r, hy * r, hr * r, 0, TAU);
+    c.fill();
+  }
+
+  // Fiery interior rim glow hugging the crust perimeter
+  c.strokeStyle = `rgba(255, 114, 42, ${0.44 * pulse})`;
+  c.lineWidth = Math.max(2.0, r * 0.055);
+  c.beginPath();
+  c.arc(0, 0, r * 0.96, 0, TAU);
+  c.stroke();
+
+  c.restore();
+
+  drawTerminatorShade(c, r, sunDir, 'rgba(255, 162, 74, 0.56)');
+
+  // Tiny rising volcanic embers drifting gently off the heated limb
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 12; i++) {
+    const phase = ((t * 0.24 + i * 0.29) % 1);
+    const baseAng = (i / 12) * TAU + Math.sin(i * 2.7) * 0.18;
+    const ang = baseAng + phase * 0.22;
+    const dist = r * (1.03 + phase * 0.32);
+    const ex = Math.cos(ang) * dist;
+    const ey = Math.sin(ang) * dist;
+    const alpha = Math.sin(phase * Math.PI) * (0.65 + 0.35 * pulse);
+    const er = (1.1 + (i % 3) * 0.55) * (1 - phase * 0.45);
+    c.fillStyle = i % 3 === 0 ? `rgba(255, 240, 164, ${alpha})` : `rgba(255, 126, 44, ${alpha})`;
+    c.beginPath();
+    c.arc(ex, ey, er, 0, TAU);
+    c.fill();
+  }
+  c.restore();
+
+  c.restore();
 }
 
-export function renderHomeboundBeacon(c,b,done,t){
-  const r=b.radius||72,pu=.82+.18*S(t*2.8);
-  at(c,b.x,b.y,()=>{
-    gl(c,0,0,r*.25,r*(done?3.2:2.15),done?[[0,`rgba(255,236,166,${.72*pu})`],[.32,'#5ef2ea57'],[.68,'#ffc24824'],[1,'#0000']]:[[0,'#68ecff57'],[.55,'#4098e01f'],[1,'#0000']]);
-    if(done)lite(c,()=>{for(let i=0;i<8;i++){const L=r*(i&1?2.55:3.6)*pu;c.save();c.rotate((i/8)*TAU+t*.18);pl(c,[[r*.15,-7],[L,0],[r*.15,7]],1,lg(c,r*.2,0,L,0,i&1?[[0,'#74faf5a6'],[.6,'#48e0eb38'],[1,'#0000']]:[[0,'#ffeeaec7'],[.6,'#ffc45642'],[1,'#0000']]),null,1,true);c.restore();}for(let w=0;w<2;w++){const wt=(t*.55+w*.5)%1;dc(c,0,0,r*(1.1+wt*2.2),null,`rgba(255,222,122,${(1-wt)*.62})`,2.4);}});
-    c.save();c.rotate(t*.22);c.setLineDash([18,9]);dc(c,0,0,r*1.18,null,done?'#ffd878':'#7ac8df',3.2);c.setLineDash([]);
-    for(let i=0;i<12;i++){const a=(i/12)*TAU;ln(c,C(a)*r*1.06,S(a)*r*1.06,C(a)*r*1.28,S(a)*r*1.28,done?'#ffeaa2d9':'#82e0f294',i%3?1.3:2.6);}c.restore();
-    c.save();c.rotate(-t*.42);el(c,0,0,r*.94,r*.56,.4,null,done?'#72f8f0':'#58a8c9',2.6);el(c,0,0,r*.94,r*.56,-.4,null,done?'#72f8f0':'#58a8c9',2.6);c.restore();
-    for(let p=0;p<4;p++){c.save();c.rotate((p*Math.PI)/2+Math.PI/4);pl(c,[[r*.36,-6],[r*1.06,-11],[r*1.16,0],[r*1.06,11],[r*.36,6]],1,lg(c,r*.36,0,r*1.08,0,[[0,done?'#ffe79e':'#a8d6eb'],[.5,'#4b6b88'],[1,'#22354a']]),done?'#ffe28c':'#7ae2f5',1.4,true);ln(c,r*.44,0,r*.98,0,done?'#fff5c8':'#7ff4ff',2.2);c.restore();}
-    lite(c,()=>{gl(c,0,0,0,r*.48,[[0,'#fff'],[.35,done?'#ffe384':'#9af6ff'],[.75,done?'#52f0e4':'#3298d6'],[1,'#0000']]);c.rotate(t*.7);pl(c,[[0,-.24],[.16,0],[0,.24],[-.16,0]],r,'#fff',null,1,true);});
-  });
+export function renderAsteroidField(c, b, t = 0) {
+  const r = b.radius || 84;
+  const sunDir = getSunDirection(b);
+
+  c.save();
+  c.translate(b.x || 0, b.y || 0);
+
+  // Soft amber mineral dust cloud
+  const dust = c.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 1.38);
+  dust.addColorStop(0, 'rgba(255, 198, 108, 0.22)');
+  dust.addColorStop(0.62, 'rgba(168, 114, 62, 0.12)');
+  dust.addColorStop(1, 'rgba(120, 74, 38, 0)');
+  c.fillStyle = dust;
+  c.beginPath();
+  c.arc(0, 0, r * 1.38, 0, TAU);
+  c.fill();
+
+  // Dashed orbital mineral cluster guide
+  c.strokeStyle = 'rgba(255, 206, 118, 0.26)';
+  c.lineWidth = 1.2;
+  c.setLineDash([5, 7]);
+  c.beginPath();
+  c.arc(0, 0, r * 1.05, 0, TAU);
+  c.stroke();
+  c.setLineDash([]);
+
+  for (const rock of b.rocks || []) {
+    const animatedRock = {
+      ...rock,
+      rot: (rock.rot || 0) + t * (rock.rotSpeed || 0.2),
+    };
+    renderFacetedBoulder(c, animatedRock, sunDir);
+  }
+
+  c.restore();
 }
 
-export function renderCelestialBody(c,b,t,codexComplete=false){
-  if(!b)return;
-  const fns={star:renderCentralStar,ringed_giant:renderRingedPlanet,lava:renderLavaPlanet,frost:renderFrostPlanet,dune:renderDunePlanet,ocean:renderOceanPlanet,asteroid_belt:renderAsteroidField,station:renderSpaceStation,pulsar:renderPulsar};
-  if(b.kind==='beacon')renderHomeboundBeacon(c,b,codexComplete,t);else(fns[b.kind]||renderFrostPlanet)(c,b,t);
-  if(b.scanned&&b.codex)at(c,b.x,b.y,()=>{c.setLineDash([6,8]);dc(c,0,0,(b.radius||56)+12,null,'#5ef5e057',1.4);c.setLineDash([]);});
+export function renderSpaceStation(c, b, t = 0) {
+  const r = b.radius || 50;
+
+  c.save();
+  c.translate(b.x || 0, b.y || 0);
+
+  drawAtmosphericHalo(c, r, 'rgba(110, 236, 246, 0.34)', 'rgba(42, 132, 186, 0.12)');
+
+  // Slowly rotating outer habitat ring
+  c.save();
+  c.rotate(t * 0.18);
+
+  // Structural radial trusses
+  c.strokeStyle = '#6f8ea6';
+  c.lineWidth = 4.2;
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    c.beginPath();
+    c.moveTo(Math.cos(a) * r * 0.22, Math.sin(a) * r * 0.22);
+    c.lineTo(Math.cos(a) * r * 0.92, Math.sin(a) * r * 0.92);
+    c.stroke();
+  }
+
+  // Outer docking ring
+  c.strokeStyle = '#9fc0d8';
+  c.lineWidth = 7.5;
+  c.beginPath();
+  c.arc(0, 0, r * 0.82, 0, TAU);
+  c.stroke();
+
+  c.strokeStyle = '#334c62';
+  c.lineWidth = 3.2;
+  c.beginPath();
+  c.arc(0, 0, r * 0.82, 0, TAU);
+  c.stroke();
+
+  // Illuminated habitat viewport segments
+  c.strokeStyle = '#6ef5e4';
+  c.lineWidth = 2.2;
+  for (let i = 0; i < 8; i++) {
+    const a0 = (i / 8) * TAU + 0.12;
+    c.beginPath();
+    c.arc(0, 0, r * 0.82, a0, a0 + 0.34);
+    c.stroke();
+  }
+
+  // Twin solar array wings with fine photovoltaic panel grid
+  for (const dir of [-1, 1]) {
+    const wx = dir * r * 0.94 - (dir < 0 ? r * 0.56 : 0);
+    const wy = -r * 0.24;
+    const ww = r * 0.56;
+    const wh = r * 0.48;
+    c.fillStyle = '#184472';
+    c.strokeStyle = '#7bd3ff';
+    c.lineWidth = 1.1;
+    c.fillRect(wx, wy, ww, wh);
+    c.strokeRect(wx, wy, ww, wh);
+
+    c.strokeStyle = 'rgba(138, 224, 255, 0.34)';
+    c.lineWidth = 0.7;
+    c.beginPath();
+    c.moveTo(wx, 0);
+    c.lineTo(wx + ww, 0);
+    for (let gIdx = 1; gIdx <= 3; gIdx++) {
+      const gx = wx + (ww * gIdx) / 4;
+      c.moveTo(gx, wy);
+      c.lineTo(gx, wy + wh);
+    }
+    c.stroke();
+  }
+
+  // Amber docking guidance strobes along the outer docking bay perimeter
+  for (let i = 0; i < 4; i++) {
+    const da = (i * Math.PI) / 2 + Math.PI / 4;
+    c.fillStyle = i % 2 === 0 ? '#ffd878' : '#68f8ec';
+    c.beginPath();
+    c.arc(Math.cos(da) * r * 0.82, Math.sin(da) * r * 0.82, 2.1, 0, TAU);
+    c.fill();
+  }
+  c.restore();
+
+  // Central drydock reactor core
+  const hub = c.createRadialGradient(-r * 0.1, -r * 0.1, 2, 0, 0, r * 0.36);
+  hub.addColorStop(0, '#e8fbff');
+  hub.addColorStop(0.5, '#688ea8');
+  hub.addColorStop(1, '#263a4c');
+  c.fillStyle = hub;
+  c.beginPath();
+  c.arc(0, 0, r * 0.36, 0, TAU);
+  c.fill();
+
+  // Pulsing cyan core beacon
+  const blink = 0.55 + 0.45 * Math.sin(t * 3.6);
+  c.fillStyle = `rgba(110, 245, 228, ${blink})`;
+  c.beginPath();
+  c.arc(0, 0, r * 0.14, 0, TAU);
+  c.fill();
+
+  c.restore();
+}
+
+export function renderPulsar(c, b, t = 0, opts = {}) {
+  const r = b.radius || 50;
+  const jetAngle = -0.68 + Math.sin(t * 1.4) * 0.08;
+  const jetScale = Number.isFinite(opts.jetScale) ? Math.max(0, Math.min(1, opts.jetScale)) : 1;
+
+  c.save();
+  c.translate(b.x || 0, b.y || 0);
+
+  // Intense sapphire magnetic aura
+  drawAtmosphericHalo(c, r * (0.95 + 0.2 * jetScale), 'rgba(114, 212, 255, 0.54)', 'rgba(46, 98, 255, 0.16)');
+
+  // Relativistic twin bipolar plasma jets (smoothly attenuated when offscreen so no stray sticks intrude)
+  if (jetScale > 0.02) {
+    c.save();
+    c.rotate(jetAngle);
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = jetScale;
+    const jetLen = r * (1.2 + 2.8 * jetScale);
+    for (const dir of [-1, 1]) {
+      const jg = c.createLinearGradient(0, 0, dir * jetLen, 0);
+      jg.addColorStop(0, 'rgba(235, 252, 255, 0.92)');
+      jg.addColorStop(0.24, 'rgba(104, 214, 255, 0.58)');
+      jg.addColorStop(0.68, 'rgba(54, 114, 255, 0.20)');
+      jg.addColorStop(1, 'rgba(42, 86, 255, 0)');
+      c.fillStyle = jg;
+      c.beginPath();
+      c.moveTo(0, -r * 0.14);
+      c.lineTo(dir * jetLen, -r * 0.48);
+      c.lineTo(dir * jetLen, r * 0.48);
+      c.lineTo(0, r * 0.14);
+      c.closePath();
+      c.fill();
+
+      // Smoothly tapering collimated core beam (fades cleanly to transparent instead of abrupt stick)
+      const cg = c.createLinearGradient(0, 0, dir * jetLen * 0.82, 0);
+      cg.addColorStop(0, 'rgba(245, 254, 255, 0.88)');
+      cg.addColorStop(0.45, 'rgba(148, 232, 255, 0.46)');
+      cg.addColorStop(1, 'rgba(72, 148, 255, 0)');
+      c.strokeStyle = cg;
+      c.lineWidth = 2.0;
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.lineTo(dir * jetLen * 0.82, 0);
+      c.stroke();
+    }
+
+    // Magnetic dipole field loops
+    c.strokeStyle = `rgba(116, 218, 255, ${0.34 * jetScale})`;
+    c.lineWidth = 1.4;
+    for (const s of [-1, 1]) {
+      c.beginPath();
+      c.ellipse(0, s * r * 0.80, r * 0.94, r * 0.60, 0, 0, TAU);
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  // Blazing neutron core
+  const core = c.createRadialGradient(0, 0, 2, 0, 0, r * 0.68);
+  core.addColorStop(0, '#ffffff');
+  core.addColorStop(0.38, '#b8f0ff');
+  core.addColorStop(0.76, '#3b84ff');
+  core.addColorStop(1, 'rgba(32, 64, 200, 0)');
+  c.fillStyle = core;
+  c.beginPath();
+  c.arc(0, 0, r * 0.68, 0, TAU);
+  c.fill();
+
+  c.restore();
+}
+
+/**
+ * Upgraded Homebound Beacon (「归雁信标」 — P0-2):
+ * When `done || victoryMode`, renders a majestic golden-cyan starlight beacon halo, 12 alternating golden/cyan rays,
+ * double rotating gyroscope rings, glowing outer pylons, expanding resonance shockwaves, and in `victoryMode`
+ * extra converging energy arcs & radiant core brilliance.
+ */
+export function renderHomeboundBeacon(c, b, done = false, t = 0, victoryMode = false) {
+  if (!b) return;
+  const active = Boolean(done || victoryMode);
+  const scale = victoryMode ? 1.34 : active ? 1.12 : 1.0;
+  const r = (b.radius || 74) * scale;
+
+  c.save();
+  c.translate(b.x || 0, b.y || 0);
+
+  if (active) {
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+
+    // Grand symmetric golden-cyan starlight halo (luminous without washing out details)
+    const haloR = r * (victoryMode ? 3.2 : 2.6);
+    const halo = c.createRadialGradient(0, 0, r * 0.12, 0, 0, haloR);
+    halo.addColorStop(0, 'rgba(255, 250, 214, 0.84)');
+    halo.addColorStop(0.20, 'rgba(255, 214, 102, 0.52)');
+    halo.addColorStop(0.48, 'rgba(84, 240, 232, 0.24)');
+    halo.addColorStop(0.76, 'rgba(56, 140, 236, 0.08)');
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = halo;
+    c.beginPath();
+    c.arc(0, 0, haloR, 0, TAU);
+    c.fill();
+
+    // 12 symmetric alternating golden & cyan starlight rays (tapered gracefully so no ray juts unevenly)
+    const rayCount = 12;
+    const baseRot = t * 0.14 + Math.PI / 12;
+    for (let i = 0; i < rayCount; i++) {
+      const a = baseRot + (i / rayCount) * TAU;
+      const isGold = i % 2 === 0;
+      const pulse = 0.90 + 0.10 * Math.sin(t * 2.4 + i * 1.1);
+      const len = r * (isGold ? (victoryMode ? 2.65 : 2.25) : (victoryMode ? 2.05 : 1.75)) * pulse;
+      const spread = isGold ? 0.072 : 0.052;
+
+      const rg = c.createLinearGradient(0, 0, Math.cos(a) * len, Math.sin(a) * len);
+      rg.addColorStop(0, isGold ? 'rgba(255, 240, 178, 0.72)' : 'rgba(156, 255, 248, 0.62)');
+      rg.addColorStop(0.46, isGold ? 'rgba(255, 194, 82, 0.30)' : 'rgba(78, 238, 232, 0.24)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = rg;
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.lineTo(Math.cos(a - spread) * len, Math.sin(a - spread) * len);
+      c.lineTo(Math.cos(a + spread) * len, Math.sin(a + spread) * len);
+      c.closePath();
+      c.fill();
+    }
+
+    // Symmetric concentric harmonic warp rings + delicate geometric degree ticks
+    const ringRadii = victoryMode ? [r * 1.38, r * 1.92] : [r * 1.34];
+    for (let idx = 0; idx < ringRadii.length; idx++) {
+      const rr = ringRadii[idx];
+      c.strokeStyle = idx === 0 ? 'rgba(255, 224, 128, 0.52)' : 'rgba(98, 248, 238, 0.38)';
+      c.lineWidth = idx === 0 ? 1.8 : 1.3;
+      c.beginPath();
+      c.arc(0, 0, rr, 0, TAU);
+      c.stroke();
+
+      // Rotating harmonic compass notches
+      const ticks = 16;
+      const dir = idx === 0 ? 1 : -1;
+      for (let tk = 0; tk < ticks; tk++) {
+        const ta = (tk / ticks) * TAU + t * 0.2 * dir;
+        c.beginPath();
+        c.moveTo(Math.cos(ta) * (rr - 4), Math.sin(ta) * (rr - 4));
+        c.lineTo(Math.cos(ta) * (rr + 4), Math.sin(ta) * (rr + 4));
+        c.stroke();
+      }
+    }
+
+    // Expanding resonance shockwaves
+    for (let w = 0; w < 3; w++) {
+      const phase = ((t * 0.38 + w / 3) % 1);
+      const wr = r * (0.98 + phase * (victoryMode ? 2.15 : 1.75));
+      const wa = (1 - phase) * (victoryMode ? 0.58 : 0.42);
+      c.strokeStyle = w % 2 === 0 ? `rgba(255, 222, 120, ${wa})` : `rgba(94, 248, 236, ${wa})`;
+      c.lineWidth = 2.2 * (1 - phase * 0.5);
+      c.beginPath();
+      c.arc(0, 0, wr, 0, TAU);
+      c.stroke();
+    }
+
+    // Extra symmetric inward-converging starlight arcs in victoryMode
+    if (victoryMode) {
+      for (let k = 0; k < 8; k++) {
+        const a0 = (k / 8) * TAU - t * 0.38;
+        const startR = r * 2.15;
+        const sx = Math.cos(a0) * startR;
+        const sy = Math.sin(a0) * startR;
+        const ctrlA = a0 + 0.48;
+        const cx = Math.cos(ctrlA) * r * 1.15;
+        const cy = Math.sin(ctrlA) * r * 1.15;
+        const ag = c.createLinearGradient(sx, sy, 0, 0);
+        ag.addColorStop(0, 'rgba(96, 246, 238, 0)');
+        ag.addColorStop(0.55, k % 2 ? 'rgba(98, 250, 238, 0.48)' : 'rgba(255, 218, 108, 0.54)');
+        ag.addColorStop(1, 'rgba(255, 252, 224, 0.82)');
+        c.strokeStyle = ag;
+        c.lineWidth = 1.9;
+        c.beginPath();
+        c.moveTo(sx, sy);
+        c.quadraticCurveTo(cx, cy, 0, 0);
+        c.stroke();
+      }
+    }
+    c.restore();
+  } else {
+    drawAtmosphericHalo(c, r, 'rgba(110, 210, 236, 0.24)', 'rgba(54, 118, 168, 0.08)');
+  }
+
+  // Double rotating gyroscope rings
+  c.save();
+  c.rotate(t * (active ? 0.45 : 0.14));
+  c.strokeStyle = active ? '#ffd97a' : '#7395ad';
+  c.lineWidth = active ? 4.4 : 3.2;
+  c.beginPath();
+  c.ellipse(0, 0, r * 1.08, r * 0.56, 0.32, 0, TAU);
+  c.stroke();
+
+  c.rotate(-t * (active ? 0.82 : 0.25));
+  c.strokeStyle = active ? '#66f6e8' : '#5b7d96';
+  c.lineWidth = active ? 3.8 : 2.6;
+  c.beginPath();
+  c.ellipse(0, 0, r * 0.94, r * 0.48, -0.58, 0, TAU);
+  c.stroke();
+  c.restore();
+
+  // Four glowing outer monolith pylons
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + Math.PI / 4;
+    c.save();
+    c.rotate(a);
+
+    c.fillStyle = active ? '#2b3e54' : '#1f2d3d';
+    c.strokeStyle = active ? '#ffde8a' : '#6b8aa0';
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.moveTo(r * 0.54, -r * 0.13);
+    c.lineTo(r * 1.18, -r * 0.07);
+    c.lineTo(r * 1.28, 0);
+    c.lineTo(r * 1.18, r * 0.07);
+    c.lineTo(r * 0.54, r * 0.13);
+    c.closePath();
+    c.fill();
+    c.stroke();
+
+    // Glowing conduit channel inside pylon
+    c.strokeStyle = active ? (i % 2 === 0 ? '#ffe084' : '#64f8eb') : 'rgba(104, 210, 232, 0.42)';
+    c.lineWidth = active ? 2.6 : 1.5;
+    c.beginPath();
+    c.moveTo(r * 0.62, 0);
+    c.lineTo(r * 1.14, 0);
+    c.stroke();
+
+    c.restore();
+  }
+
+  // Central octagonal beacon chassis
+  c.fillStyle = active ? '#384c63' : '#253546';
+  c.strokeStyle = active ? '#ffe28e' : '#7ba0b8';
+  c.lineWidth = 2.2;
+  c.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU + Math.PI / 8;
+    const px = Math.cos(a) * r * 0.44;
+    const py = Math.sin(a) * r * 0.44;
+    if (i === 0) c.moveTo(px, py);
+    else c.lineTo(px, py);
+  }
+  c.closePath();
+  c.fill();
+  c.stroke();
+
+  // Radiant core brilliance
+  const coreR = r * (victoryMode ? 0.42 : active ? 0.34 : 0.22);
+  const coreG = c.createRadialGradient(0, 0, 1, 0, 0, coreR);
+  if (active) {
+    coreG.addColorStop(0, '#ffffff');
+    coreG.addColorStop(0.38, '#fff2b0');
+    coreG.addColorStop(0.72, '#ffd468');
+    coreG.addColorStop(1, 'rgba(94, 248, 236, 0.1)');
+  } else {
+    coreG.addColorStop(0, '#d0f8ff');
+    coreG.addColorStop(0.5, '#59b8d4');
+    coreG.addColorStop(1, 'rgba(32, 74, 110, 0)');
+  }
+  c.fillStyle = coreG;
+  c.beginPath();
+  c.arc(0, 0, coreR, 0, TAU);
+  c.fill();
+
+  // Symmetric tapered radial gradient starburst at core (cleanly fades to transparent at all tips)
+  if (active) {
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    const primarySpike = r * (victoryMode ? 1.22 : 0.96);
+    const diagSpike = r * (victoryMode ? 0.84 : 0.64);
+    const flareAxes = [
+      [0, primarySpike, 2.2, 'rgba(255, 244, 194, 0.84)'],
+      [Math.PI * 0.5, primarySpike, 2.2, 'rgba(255, 244, 194, 0.84)'],
+      [Math.PI * 0.25, diagSpike, 1.5, 'rgba(130, 252, 244, 0.72)'],
+      [Math.PI * 0.75, diagSpike, 1.5, 'rgba(130, 252, 244, 0.72)'],
+    ];
+    for (const [ang, len, lw, col] of flareAxes) {
+      const dx = Math.cos(ang) * len;
+      const dy = Math.sin(ang) * len;
+      const fg = c.createLinearGradient(-dx, -dy, dx, dy);
+      fg.addColorStop(0, 'rgba(255, 240, 180, 0)');
+      fg.addColorStop(0.32, col);
+      fg.addColorStop(0.5, 'rgba(255, 255, 246, 0.96)');
+      fg.addColorStop(0.68, col);
+      fg.addColorStop(1, 'rgba(255, 240, 180, 0)');
+      c.strokeStyle = fg;
+      c.lineWidth = lw;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(-dx, -dy);
+      c.lineTo(dx, dy);
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  c.restore();
+}
+
+export function renderCelestialBody(c, b, t = 0, opts = {}) {
+  if (!c || !b) return;
+  switch (b.kind) {
+    case 'star':
+      renderCentralStar(c, b, t);
+      break;
+    case 'ringed_giant':
+      renderRingedPlanet(c, b, t);
+      break;
+    case 'lava':
+      renderLavaPlanet(c, b, t);
+      break;
+    case 'frost':
+      renderFrostPlanet(c, b, t);
+      break;
+    case 'dune':
+      renderDunePlanet(c, b, t);
+      break;
+    case 'ocean':
+      renderOceanPlanet(c, b, t);
+      break;
+    case 'asteroid_belt':
+      renderAsteroidField(c, b, t);
+      break;
+    case 'station':
+      renderSpaceStation(c, b, t);
+      break;
+    case 'pulsar':
+      renderPulsar(c, b, t, opts);
+      break;
+    case 'beacon':
+      renderHomeboundBeacon(c, b, Boolean(opts.beaconDone), t, Boolean(opts.victoryMode));
+      break;
+    default:
+      renderFrostPlanet(c, b, t);
+      break;
+  }
 }
