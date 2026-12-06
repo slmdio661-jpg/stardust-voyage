@@ -1,219 +1,786 @@
-// Deep scanning, extraction, station docking, anomaly scan handoff, and survey log state.
-import { CODEX_TOTAL } from './world.js';
-import { refineOreToFuel } from './ship.js';
+/**
+ * 《星尘远航 · Stardust Voyage》 v3 — Scanning, Mining, Docking, Next Objective & Scoring
+ *
+ * Orchestrates deep celestial scanning, anomaly decryption handoffs, mineral
+ * extraction, Old Port 7 resupply docking, Homebound Beacon activation,
+ * live Next Objective guidance, discovery log state, and voyage settlement scoring.
+ */
+
+import { CODEX_TOTAL, worldUnitsToKm } from './world.js';
+import { refineOreToFuel, ONBOARD_REFINE_ORE_COST, STATION_REFINE_ORE_COST } from './ship.js';
 import { emitMiningSparks, emitScanBurst } from './particles.js';
 
-export const formatMissionTime = (sec) => {
-  const s = Math.max(0, Math.floor(sec || 0));
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-};
-
-export const createSurveyState = () => ({
-  codexCount: 0, codexTotal: CODEX_TOTAL, scannedIds: new Set(), totalScans: 0, totalOreMined: 0, totalAnomalies: 0,
-  activeScan: null, activeBeam: null, scanWaves: [], popups: [], log: [],
-  pendingAnomalyEvent: null, cameraShake: 0, beaconReady: false, beaconActivated: false, nextLogId: 1,
-});
-
-export function addLogEntry(sv, elapsed, title, detail, tone = 'info') {
-  if (!sv) return null;
-  const time = formatMissionTime(elapsed);
-  const e = { id: sv.nextLogId++, time, timeStr: time, title, detail, kind: tone, tone };
-  sv.log.unshift(e);
-  if (sv.log.length > 40) sv.log.length = 40;
-  return e;
+/**
+ * Format elapsed seconds as MM:SS.
+ */
+export function formatMissionTime(sec) {
+  const totalSeconds = Math.max(0, Math.floor(sec || 0));
+  const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+  const seconds = String(totalSeconds % 60).padStart(2, '0');
+  return `${minutes}:${seconds}`;
 }
 
-export const spawnFloatingPopup = (sv, x, y, text, color = '#6ef5e4') => sv?.popups.push({ x, y, text, color, life: 2.1, maxLife: 2.1, vy: -30 });
-const wave = (sv, x, y, radius, maxRadius, color, alpha = 0.94) => sv.scanWaves.push({ x, y, radius, maxRadius, alpha, color });
-const targetsOf = (w) => [...(w.bodies || []), ...(w.anomalies || []), w.beacon].filter(Boolean);
-
-export function applyBodyPerk(ship, b) {
-  if (!ship || !b) return;
-  ({
-    bailu: () => { ship.fuelBurnMult *= 0.9; }, chisha: () => { ship.oreYieldMult *= 1.2; },
-    suixing: () => { ship.mineSpeedMult *= 1.25; }, canghuan: () => { ship.passiveRegen = true; },
-    oldport7: () => { ship.stationDiscount = true; }, canglan: () => { ship.scanRangeMult *= 1.22; },
-    yinghuo: () => { ship.refineYieldMult *= 1.25; }, youlan: () => { ship.maxSpeedMult *= 1.14; },
-  })[b.id]?.();
-  if (b.perk && !ship.unlockedPerks.includes(b.perk)) ship.unlockedPerks.push(b.perk);
-}
-
-function evalReach(ship, t, sv) {
-  const dist = Math.hypot(t.x - ship.x, t.y - ship.y);
-  const inScanRange = t.scanRadius > 0 && dist <= t.scanRadius * (ship.scanRangeMult || 1);
-  const inMineRange = t.mineRadius > 0 && dist <= t.mineRadius;
-  const canCloseup = t.closeupRadius > 0 && dist <= t.closeupRadius;
-  const isA = t.kind === 'anomaly', isB = t.kind === 'beacon', isS = t.kind === 'star';
+/**
+ * Initialize a clean per-voyage survey, scanning, VFX, and log state container.
+ */
+export function createSurveyState() {
   return {
-    target: t, dist: Math.round(dist), inScanRange, inMineRange, canCloseup,
-    canScan: inScanRange && !isS && ((t.codex && !t.scanned) || (isA && !t.resolved) || isB),
-    canDock: inMineRange && Boolean(t.canTrade),
-    canMine: inMineRange && !isA && !isB && !isS && (t.oreLeft || 0) > 0,
-    canBeacon: isB && dist <= Math.max(t.mineRadius || 0, 225) && (sv?.codexCount || 0) >= CODEX_TOTAL,
+    codexCount: 0,
+    codexTotal: CODEX_TOTAL,
+    scannedIds: new Set(),
+    totalScans: 0,
+    totalOreMined: 0,
+    totalAnomalies: 0,
+    activeScan: null,
+    activeBeam: null,
+    scanWaves: [],
+    popups: [],
+    log: [],
+    pendingAnomalyEvent: null,
+    cameraShake: 0,
+    beaconReady: false,
+    beaconActivated: false,
+    nextLogId: 1,
   };
 }
 
+/**
+ * Prepend a timestamped entry to the captain's discovery log (capped at 40 entries).
+ */
+export function addLogEntry(sv, elapsed, title, detail, tone = 'info') {
+  if (!sv) return null;
+  const timeText = formatMissionTime(elapsed);
+  const entry = {
+    id: sv.nextLogId++,
+    time: timeText,
+    timeStr: timeText,
+    title,
+    detail,
+    kind: tone,
+    tone,
+  };
+  sv.log.unshift(entry);
+  if (sv.log.length > 40) {
+    sv.log.length = 40;
+  }
+  return entry;
+}
+
+/**
+ * Spawn an upward-drifting world-space feedback popup (e.g. "+90 星尘").
+ */
+export function spawnFloatingPopup(sv, x, y, text, color = '#6ef5e4') {
+  if (!sv) return;
+  sv.popups.push({
+    x,
+    y,
+    text,
+    color,
+    life: 2.1,
+    maxLife: 2.1,
+    vy: -30,
+  });
+}
+
+function emitScanWave(sv, x, y, radius, maxRadius, color, alpha = 0.94) {
+  sv.scanWaves.push({ x, y, radius, maxRadius, alpha, color });
+}
+
+function collectInteractableTargets(world) {
+  if (!world) return [];
+  return [...(world.bodies || []), ...(world.anomalies || []), world.beacon].filter(Boolean);
+}
+
+function distanceKmBetween(ship, target) {
+  if (!ship || !target) return 0;
+  return worldUnitsToKm(Math.hypot(target.x - ship.x, target.y - ship.y));
+}
+
+/**
+ * Apply the permanent ship upgrade perk unlocked by scanning a codex celestial body.
+ * Idempotent: will not double-stack multipliers if the perk is already recorded.
+ */
+export function applyBodyPerk(ship, body) {
+  if (!ship || !body) return;
+  if (body.perk && Array.isArray(ship.unlockedPerks) && ship.unlockedPerks.includes(body.perk)) {
+    return;
+  }
+
+  switch (body.id) {
+    case 'bailu':
+      ship.fuelBurnMult = Math.max(0.45, (ship.fuelBurnMult || 1) * 0.90);
+      break;
+    case 'chisha':
+      ship.oreYieldMult = (ship.oreYieldMult || 1) * 1.20;
+      break;
+    case 'suixing':
+      ship.mineSpeedMult = (ship.mineSpeedMult || 1) * 1.25;
+      break;
+    case 'canghuan':
+      ship.passiveRegen = true;
+      break;
+    case 'oldport7':
+      ship.stationDiscount = true;
+      break;
+    case 'canglan':
+      ship.scanRangeMult = (ship.scanRangeMult || 1) * 1.22;
+      break;
+    case 'yinghuo':
+      ship.refineYieldMult = (ship.refineYieldMult || 1) * 1.25;
+      break;
+    case 'youlan':
+      ship.maxSpeedMult = (ship.maxSpeedMult || 1) * 1.14;
+      break;
+    default:
+      break;
+  }
+
+  if (body.perk && Array.isArray(ship.unlockedPerks)) {
+    ship.unlockedPerks.push(body.perk);
+  }
+}
+
+/**
+ * Evaluate interaction ranges and available actions for one target relative to the ship.
+ */
+function evaluateTargetReach(ship, target, sv) {
+  const dist = Math.hypot(target.x - ship.x, target.y - ship.y);
+  const effectiveScanRadius = (target.scanRadius || 0) * (ship.scanRangeMult || 1);
+  const inScanRange = target.scanRadius > 0 && dist <= effectiveScanRadius;
+  const inMineRange = target.mineRadius > 0 && dist <= target.mineRadius;
+  const canCloseup = target.closeupRadius > 0 && dist <= target.closeupRadius;
+
+  const isAnomaly = target.kind === 'anomaly';
+  const isBeacon = target.kind === 'beacon';
+  const isStar = target.kind === 'star';
+
+  return {
+    target,
+    dist: Math.round(dist),
+    inScanRange,
+    inMineRange,
+    canCloseup,
+    canScan:
+      inScanRange &&
+      !isStar &&
+      ((target.codex && !target.scanned) || (isAnomaly && !target.resolved) || isBeacon),
+    canDock: inMineRange && Boolean(target.canTrade),
+    canMine: inMineRange && !isAnomaly && !isBeacon && !isStar && (target.oreLeft || 0) > 0,
+    canBeacon:
+      isBeacon &&
+      dist <= Math.max(target.mineRadius || 0, 230) &&
+      (sv?.codexCount || 0) >= CODEX_TOTAL,
+  };
+}
+
+/**
+ * Find the nearest celestial body, anomaly, or beacon within interaction range,
+ * prioritizing `pref` if it is already reachable.
+ */
 export function findNearestInteractable(ship, world, pref = null, sv = null) {
   if (!ship || !world) return null;
-  if (pref) { const p = evalReach(ship, pref, sv); if (p.inScanRange || p.inMineRange || p.canCloseup) return p; }
-  let best = null;
-  for (const item of targetsOf(world)) {
-    const i = evalReach(ship, item, sv);
-    if ((i.inScanRange || i.inMineRange || i.canCloseup) && (!best || i.dist < best.dist)) best = i;
-  }
-  return best;
-}
 
-export function triggerDeepScan(ship, world, sv, sel, elapsed, audio, ps) {
-  if (!ship || !world || !sv) return { ok: false, reason: 'invalid', message: '' };
-  if (sv.activeScan) return { ok: false, reason: 'busy', message: '深度扫描进行中…' };
-
-  let t = sel && evalReach(ship, sel, sv).inScanRange ? sel : null;
-  if (!t) {
-    let bestD = Infinity;
-    for (const item of targetsOf(world)) {
-      const i = evalReach(ship, item, sv);
-      if (i.inScanRange && ((item.codex && !item.scanned) || (item.kind === 'anomaly' && !item.resolved)) && i.dist < bestD) { bestD = i.dist; t = item; }
+  if (pref) {
+    const preferredReach = evaluateTargetReach(ship, pref, sv);
+    if (preferredReach.inScanRange || preferredReach.inMineRange || preferredReach.canCloseup) {
+      return preferredReach;
     }
-    if (!t) { const n = findNearestInteractable(ship, world, sel, sv); if (n?.inScanRange) t = n.target; }
   }
-  if (!t) return { ok: false, reason: 'out_of_range', message: '请飞近天体或异常信号再按 [E]' };
-  if (t.kind === 'star') return { ok: false, reason: 'star', message: '主星采氢圈内可自动免费补燃' };
-  if (t.kind === 'beacon') {
-    const ready = sv.codexCount >= CODEX_TOTAL;
-    wave(sv, t.x, t.y, 40, t.scanRadius, ready ? '#ffd978' : '#6ef5e4', 0.9);
-    audio?.playScanStart?.();
-    return { ok: true, isBeacon: true, target: t, message: ready ? '归雁信标就绪！按 [Space] 跃迁归航' : `信标校验：图鉴 ${sv.codexCount}/${CODEX_TOTAL}` };
+
+  let closest = null;
+  for (const candidate of collectInteractableTargets(world)) {
+    const reach = evaluateTargetReach(ship, candidate, sv);
+    if (reach.inScanRange || reach.inMineRange || reach.canCloseup) {
+      if (!closest || reach.dist < closest.dist) {
+        closest = reach;
+      }
+    }
   }
-  if (t.kind === 'anomaly') {
-    if (t.resolved) return { ok: false, reason: 'resolved', message: `${t.name} 已归档` };
-    sv.activeScan = { target: t, progress: 0, duration: 0.85, x: t.x, y: t.y };
-    wave(sv, t.x, t.y, 18, t.scanRadius * 0.9, t.highRisk ? '#ffb74d' : '#6ef5e4', 0.95);
-    audio?.playScanStart?.();
-    return { ok: true, target: t, isAnomaly: true, message: `破译异常：${t.name}…` };
-  }
-  if (t.scanned) return { ok: false, reason: 'already_scanned', message: `${t.name} 已录入图鉴` };
-  sv.activeScan = { target: t, progress: 0, duration: 1.45, x: t.x, y: t.y };
-  wave(sv, ship.x, ship.y, 26, t.scanRadius, '#5ff5e0', 0.92);
-  if (ps) emitScanBurst(ps, ship.x, ship.y, '#5ff5e0', 10);
-  audio?.playScanStart?.();
-  return { ok: true, target: t, isAnomaly: false, message: `深度扫描：${t.name}…` };
+  return closest;
 }
 
+/**
+ * Initiate a deep scan on the selected or nearest reachable codex body / anomaly / beacon.
+ */
+export function triggerDeepScan(ship, world, sv, sel, elapsed, audio, ps) {
+  if (!ship || !world || !sv) {
+    return { ok: false, reason: 'invalid', message: '' };
+  }
+  if (sv.activeScan) {
+    return { ok: false, reason: 'busy', message: '深度扫描进行中…' };
+  }
+
+  const selReach = sel ? evaluateTargetReach(ship, sel, sv) : null;
+  const selActionable = Boolean(
+    selReach?.inScanRange &&
+    sel &&
+    ((sel.codex && !sel.scanned) || (sel.kind === 'anomaly' && !sel.resolved) || sel.kind === 'beacon'),
+  );
+  let target = selActionable ? sel : null;
+
+  if (!target) {
+    let bestDist = Infinity;
+    for (const candidate of collectInteractableTargets(world)) {
+      const reach = evaluateTargetReach(ship, candidate, sv);
+      const needsScan =
+        (candidate.codex && !candidate.scanned) ||
+        (candidate.kind === 'anomaly' && !candidate.resolved);
+      if (reach.inScanRange && needsScan && reach.dist < bestDist) {
+        bestDist = reach.dist;
+        target = candidate;
+      }
+    }
+    if (!target && selReach?.inScanRange) {
+      target = sel;
+    }
+    if (!target) {
+      const nearest = findNearestInteractable(ship, world, sel, sv);
+      if (nearest?.inScanRange) {
+        target = nearest.target;
+      }
+    }
+  }
+
+  if (!target) {
+    return { ok: false, reason: 'out_of_range', message: '请飞近天体或异常信号再按 [E]' };
+  }
+  if (target.kind === 'star') {
+    return { ok: false, reason: 'star', message: '主星采氢圈内可自动免费补燃' };
+  }
+
+  if (target.kind === 'beacon') {
+    const ready = sv.codexCount >= CODEX_TOTAL;
+    emitScanWave(sv, target.x, target.y, 42, target.scanRadius, ready ? '#ffd978' : '#6ef5e4', 0.92);
+    audio?.playScanStart?.();
+    return {
+      ok: true,
+      isBeacon: true,
+      target,
+      message: ready
+        ? '归雁信标就绪！按 [Space] 跃迁归航'
+        : `信标校验：图鉴 ${sv.codexCount}/${CODEX_TOTAL}`,
+    };
+  }
+
+  if (target.kind === 'anomaly') {
+    if (target.resolved) {
+      return { ok: false, reason: 'resolved', message: `${target.name} 已归档` };
+    }
+    sv.activeScan = {
+      target,
+      progress: 0,
+      duration: 0.85,
+      x: target.x,
+      y: target.y,
+    };
+    emitScanWave(
+      sv,
+      target.x,
+      target.y,
+      18,
+      target.scanRadius * 0.9,
+      target.highRisk ? '#ffb74d' : '#6ef5e4',
+      0.95,
+    );
+    audio?.playScanStart?.();
+    return {
+      ok: true,
+      target,
+      isAnomaly: true,
+      message: `破译异常：${target.name}…`,
+    };
+  }
+
+  if (target.scanned) {
+    return { ok: false, reason: 'already_scanned', message: `${target.name} 已录入图鉴` };
+  }
+
+  sv.activeScan = {
+    target,
+    progress: 0,
+    duration: 1.45,
+    x: target.x,
+    y: target.y,
+  };
+  emitScanWave(sv, ship.x, ship.y, 28, target.scanRadius, '#5ff5e0', 0.92);
+  if (ps) {
+    emitScanBurst(ps, ship.x, ship.y, '#5ff5e0', 10);
+  }
+  audio?.playScanStart?.();
+  return {
+    ok: true,
+    target,
+    isAnomaly: false,
+    message: `深度扫描：${target.name}…`,
+  };
+}
+
+/**
+ * Trigger context-sensitive [Space] action: Homebound Beacon activation,
+ * Old Port 7 station refueling trade, or planetary ore extraction.
+ */
 export function triggerExtractOrDock(ship, world, sv, sel, elapsed, audio, ps) {
-  if (!ship || !world || !sv) return { ok: false, action: 'none', message: '' };
-  const bc = world.beacon;
-  if (bc && Math.hypot(bc.x - ship.x, bc.y - ship.y) <= Math.max(bc.mineRadius, 230)) {
+  if (!ship || !world || !sv) {
+    return { ok: false, action: 'none', message: '' };
+  }
+
+  // 1. Prioritize Homebound Beacon warp activation when in range
+  const beacon = world.beacon;
+  if (beacon && Math.hypot(beacon.x - ship.x, beacon.y - ship.y) <= Math.max(beacon.mineRadius, 230)) {
+    if (sv.beaconActivated) {
+      return {
+        ok: true,
+        action: 'beacon_win',
+        target: beacon,
+        message: '归雁信标已激活，跃迁归航达成！',
+      };
+    }
     if (sv.codexCount >= CODEX_TOTAL) {
-      sv.beaconActivated = true; sv.cameraShake = 0.45;
-      wave(sv, bc.x, bc.y, 40, 420, '#ffd978', 1);
-      if (ps) emitScanBurst(ps, bc.x, bc.y, '#ffd978', 36);
+      sv.beaconActivated = true;
+      sv.cameraShake = 0.48;
+      emitScanWave(sv, beacon.x, beacon.y, 44, 460, '#ffd978', 1.0);
+      if (ps) {
+        emitScanBurst(ps, beacon.x, beacon.y, '#ffd978', 38);
+      }
       addLogEntry(sv, elapsed, '激活：归雁信标跃迁', '8/8 图鉴共振达成，归航开启！', 'beacon');
       audio?.playBeaconWin?.();
-      return { ok: true, action: 'beacon_win', target: bc, message: '归雁信标激活，跃迁归航成功！' };
+      return {
+        ok: true,
+        action: 'beacon_win',
+        target: beacon,
+        message: '归雁信标激活，跃迁归航成功！',
+      };
     }
-    return { ok: false, action: 'beacon_locked', target: bc, message: `需集齐 8/8 图鉴（当前 ${sv.codexCount}/8）` };
+    return {
+      ok: false,
+      action: 'beacon_locked',
+      target: beacon,
+      message: `需集齐 8/8 图鉴（当前 ${sv.codexCount}/8）`,
+    };
   }
 
-  let t = sel?.mineRadius && Math.hypot(sel.x - ship.x, sel.y - ship.y) <= sel.mineRadius ? sel : null;
-  if (!t) {
-    let bestD = Infinity;
-    for (const b of [...(world.bodies || []), ...(world.anomalies || [])]) {
-      const d = b.mineRadius ? Math.hypot(b.x - ship.x, b.y - ship.y) : Infinity;
-      if (d <= b.mineRadius && d < bestD) { bestD = d; t = b; }
+  // 2. Locate selected or nearest body within extraction/docking range
+  let target =
+    sel?.mineRadius && Math.hypot(sel.x - ship.x, sel.y - ship.y) <= sel.mineRadius ? sel : null;
+
+  if (!target) {
+    let bestDist = Infinity;
+    for (const candidate of [...(world.bodies || []), ...(world.anomalies || [])]) {
+      if (!candidate.mineRadius) continue;
+      const dist = Math.hypot(candidate.x - ship.x, candidate.y - ship.y);
+      if (dist <= candidate.mineRadius && dist < bestDist) {
+        bestDist = dist;
+        target = candidate;
+      }
     }
   }
-  if (!t) return { ok: false, action: 'none', message: '请靠近行星、船坞或信标再按 [Space]' };
-  if (t.kind === 'anomaly') return { ok: false, action: 'use_scan', target: t, message: `请按 [E] 扫描「${t.name}」` };
 
-  if (t.canTrade && ship.fuel < ship.maxFuel - 1 && ship.ore >= 15) {
-    const tr = refineOreToFuel(ship, true);
-    if (tr.ok) {
-      sv.activeBeam = { target: t, fromX: ship.x, fromY: ship.y, toX: t.x, toY: t.y, timer: 0.65, duration: 0.65, color: '#6ef5e4' };
-      if (ps) emitMiningSparks(ps, t.x, t.y, ship.x, ship.y, 12);
-      addLogEntry(sv, elapsed, `船坞补给：${t.name}`, `-${tr.oreCost} 矿石 → +${tr.fuelGain}% 燃料`, 'mine');
-      spawnFloatingPopup(sv, t.x, t.y - t.radius - 16, `+${tr.fuelGain}% 燃料`, '#6ef5e4');
-      audio?.playMine?.();
-      return { ok: true, action: 'dock_trade', target: t, ...tr, message: `船坞补给：+${tr.fuelGain}% 燃料` };
+  if (!target) {
+    return { ok: false, action: 'none', message: '请靠近行星、船坞或信标再按 [Space]' };
+  }
+  if (target.kind === 'anomaly') {
+    return { ok: false, action: 'use_scan', target, message: `请按 [E] 扫描「${target.name}」` };
+  }
+
+  // 3. Old Port 7 station preferential ore-to-fuel docking trade
+  if (target.canTrade && ship.fuel < ship.maxFuel - 0.5) {
+    if (ship.ore >= STATION_REFINE_ORE_COST) {
+      const trade = refineOreToFuel(ship, true);
+      if (trade.ok) {
+        sv.activeBeam = {
+          target,
+          fromX: ship.x,
+          fromY: ship.y,
+          toX: target.x,
+          toY: target.y,
+          timer: 0.65,
+          duration: 0.65,
+          color: '#6ef5e4',
+        };
+        if (ps) {
+          emitMiningSparks(ps, target.x, target.y, ship.x, ship.y, 12);
+        }
+        addLogEntry(
+          sv,
+          elapsed,
+          `船坞补给：${target.name}`,
+          `-${trade.oreCost} 矿石 → +${trade.fuelGain}% 燃料`,
+          'mine',
+        );
+        spawnFloatingPopup(sv, target.x, target.y - target.radius - 16, `+${trade.fuelGain}% 燃料`, '#6ef5e4');
+        audio?.playMine?.();
+        return {
+          ok: true,
+          action: 'dock_trade',
+          target,
+          ...trade,
+          message: `船坞补给：+${trade.fuelGain}% 燃料`,
+        };
+      }
+    } else if ((target.oreLeft || 0) <= 0) {
+      return {
+        ok: false,
+        action: 'no_ore',
+        target,
+        message: `船坞换油需至少 ${STATION_REFINE_ORE_COST} 矿石`,
+      };
     }
   }
-  if ((t.oreLeft || 0) <= 0) return { ok: false, action: 'depleted', target: t, message: `${t.name} 富矿已采尽` };
 
-  const raw = Math.min(t.oreLeft, Math.round(28 * (ship.mineSpeedMult || 1)));
-  const oreGain = Math.max(1, Math.round(raw * (ship.oreYieldMult || 1)));
-  t.oreLeft = Math.max(0, t.oreLeft - raw); if (!t.oreLeft) t.mined = true;
-  ship.ore = Math.round(ship.ore + oreGain); ship.stardust = Math.round(ship.stardust + 12); sv.totalOreMined += oreGain;
-  sv.activeBeam = { target: t, fromX: ship.x, fromY: ship.y, toX: t.x, toY: t.y, timer: 0.72, duration: 0.72, color: '#ffca64' };
+  // 4. Planetary mineral extraction
+  if ((target.oreLeft || 0) <= 0) {
+    return { ok: false, action: 'depleted', target, message: `${target.name} 富矿已采尽` };
+  }
+
+  const rawExtracted = Math.min(target.oreLeft, Math.round(28 * (ship.mineSpeedMult || 1)));
+  const oreGain = Math.max(1, Math.round(rawExtracted * (ship.oreYieldMult || 1)));
+
+  target.oreLeft = Math.max(0, target.oreLeft - rawExtracted);
+  if (target.oreLeft === 0) {
+    target.mined = true;
+  }
+
+  ship.ore = Math.round(ship.ore + oreGain);
+  ship.stardust = Math.round(ship.stardust + 12);
+  sv.totalOreMined += oreGain;
+
+  sv.activeBeam = {
+    target,
+    fromX: ship.x,
+    fromY: ship.y,
+    toX: target.x,
+    toY: target.y,
+    timer: 0.72,
+    duration: 0.72,
+    color: '#ffca64',
+  };
   sv.cameraShake = Math.max(sv.cameraShake, 0.28);
-  if (ps) emitMiningSparks(ps, ship.x, ship.y, t.x, t.y, 14);
-  addLogEntry(sv, elapsed, `采集：${t.name}`, `+${oreGain} 矿石 · +12 星尘`, 'mine');
-  spawnFloatingPopup(sv, t.x, t.y - t.radius - 16, `+${oreGain} 矿石`, '#ffca64');
+
+  if (ps) {
+    emitMiningSparks(ps, ship.x, ship.y, target.x, target.y, 14);
+  }
+  addLogEntry(sv, elapsed, `采集：${target.name}`, `+${oreGain} 矿石 · +12 星尘`, 'mine');
+  spawnFloatingPopup(sv, target.x, target.y - target.radius - 16, `+${oreGain} 矿石`, '#ffca64');
   audio?.playMine?.();
-  return { ok: true, action: 'mine', target: t, oreGain, dustGain: 12, message: `采集 ${t.name}：+${oreGain} 矿石` };
+
+  return {
+    ok: true,
+    action: 'mine',
+    target,
+    oreGain,
+    dustGain: 12,
+    message: `采集 ${target.name}：+${oreGain} 矿石`,
+  };
 }
 
+/**
+ * Advance active scan progress, expanding scan waves, floating popups,
+ * mining/docking beams, and camera shake decay.
+ */
 export function updateSurveyActions(ship, world, sv, dt, elapsed, audio, ps) {
-  const out = { completedBody: null, triggeredAnomaly: null };
-  if (!sv) return out;
-  const sDt = Math.min(0.05, Math.max(0.0001, dt || 0.016));
-  if (sv.cameraShake > 0) sv.cameraShake = Math.max(0, sv.cameraShake - sDt * 1.45);
-  for (let i = sv.scanWaves.length - 1; i >= 0; i--) {
-    const w = sv.scanWaves[i]; w.radius += sDt * Math.max(210, w.maxRadius * 1.15); w.alpha = Math.max(0, 1 - w.radius / w.maxRadius);
-    if (w.radius >= w.maxRadius || w.alpha <= 0.02) sv.scanWaves.splice(i, 1);
+  const outcome = { completedBody: null, triggeredAnomaly: null };
+  if (!sv) return outcome;
+
+  const safeDt = Math.min(0.05, Math.max(0.0001, dt || 0.016));
+
+  if (sv.cameraShake > 0) {
+    sv.cameraShake = Math.max(0, sv.cameraShake - safeDt * 1.45);
   }
-  for (let i = sv.popups.length - 1; i >= 0; i--) {
-    const p = sv.popups[i]; p.y += (p.vy || -28) * sDt; p.life -= sDt;
-    if (p.life <= 0) sv.popups.splice(i, 1);
+
+  for (let i = sv.scanWaves.length - 1; i >= 0; i -= 1) {
+    const wave = sv.scanWaves[i];
+    wave.radius += safeDt * Math.max(210, wave.maxRadius * 1.15);
+    wave.alpha = Math.max(0, 1 - wave.radius / wave.maxRadius);
+    if (wave.radius >= wave.maxRadius || wave.alpha <= 0.02) {
+      sv.scanWaves.splice(i, 1);
+    }
   }
+
+  for (let i = sv.popups.length - 1; i >= 0; i -= 1) {
+    const popup = sv.popups[i];
+    popup.y += (popup.vy || -28) * safeDt;
+    popup.life -= safeDt;
+    if (popup.life <= 0) {
+      sv.popups.splice(i, 1);
+    }
+  }
+
   if (sv.activeBeam) {
-    Object.assign(sv.activeBeam, { fromX: ship.x, fromY: ship.y, toX: sv.activeBeam.target.x, toY: sv.activeBeam.target.y });
-    if ((sv.activeBeam.timer -= sDt) <= 0) sv.activeBeam = null;
+    sv.activeBeam.fromX = ship.x;
+    sv.activeBeam.fromY = ship.y;
+    sv.activeBeam.toX = sv.activeBeam.target.x;
+    sv.activeBeam.toY = sv.activeBeam.target.y;
+    sv.activeBeam.timer -= safeDt;
+    if (sv.activeBeam.timer <= 0) {
+      sv.activeBeam = null;
+    }
   }
 
   const scan = sv.activeScan;
-  if (!scan?.target) return out;
-  const t = scan.target;
-  if (Math.hypot(t.x - ship.x, t.y - ship.y) > Math.max((t.scanRadius || 200) * (ship.scanRangeMult || 1) * 1.32, t.closeupRadius || 0)) {
-    t.scanProgress = 0; sv.activeScan = null;
-    spawnFloatingPopup(sv, ship.x, ship.y - 34, '超出范围，扫描中断', '#ff9868');
-    return out;
-  }
-  scan.progress = Math.min(1, scan.progress + sDt / scan.duration); t.scanProgress = scan.progress;
-  if (scan.progress < 1) return out;
+  if (!scan?.target) return outcome;
 
-  sv.activeScan = null;
-  if (t.kind === 'anomaly') {
-    sv.pendingAnomalyEvent = t; sv.cameraShake = Math.max(sv.cameraShake, 0.24);
-    const col = t.highRisk ? '#ffb74d' : '#6ef5e4';
-    wave(sv, t.x, t.y, 20, 210, col, 0.95);
-    if (ps) emitScanBurst(ps, t.x, t.y, col, 22);
-    addLogEntry(sv, elapsed, `发现异常：${t.name}`, '信号已破译，待舰长抉择', 'anomaly');
-    audio?.playDiscovery?.(); out.triggeredAnomaly = t; return out;
+  const target = scan.target;
+  const maxLeash = Math.max(
+    (target.scanRadius || 200) * (ship.scanRangeMult || 1) * 1.32,
+    target.closeupRadius || 0,
+  );
+  if (Math.hypot(target.x - ship.x, target.y - ship.y) > maxLeash) {
+    target.scanProgress = 0;
+    sv.activeScan = null;
+    spawnFloatingPopup(sv, ship.x, ship.y - 36, '超出范围，扫描中断', '#ff9868');
+    return outcome;
   }
-  if (t.codex && !t.scanned) {
-    t.scanned = true; t.scanProgress = 1; sv.scannedIds.add(t.id); sv.codexCount = sv.scannedIds.size; sv.totalScans += 1;
-    ship.stardust = Math.round(ship.stardust + (t.stardustReward || 0));
-    if (t.fuelBonus) ship.fuel = Math.min(ship.maxFuel, +(ship.fuel + t.fuelBonus).toFixed(1));
-    applyBodyPerk(ship, t); sv.cameraShake = Math.max(sv.cameraShake, 0.35);
-    wave(sv, t.x, t.y, t.radius * 0.6, t.scanRadius * 1.15, t.accentColor || '#5ff5e0', 1);
-    if (ps) emitScanBurst(ps, t.x, t.y, t.accentColor || '#5ff5e0', 26);
-    addLogEntry(sv, elapsed, `录入：${t.name}（${sv.codexCount}/${CODEX_TOTAL}）`, `+${t.stardustReward} 星尘 · ${t.perk}`, 'discovery');
-    spawnFloatingPopup(sv, t.x, t.y - t.radius - 18, `${t.name} +${t.stardustReward} 星尘`, '#6ef5e4');
+
+  scan.progress = Math.min(1, scan.progress + safeDt / scan.duration);
+  target.scanProgress = scan.progress;
+  if (scan.progress < 1) return outcome;
+
+  // Scan finished
+  sv.activeScan = null;
+
+  if (target.kind === 'anomaly') {
+    sv.pendingAnomalyEvent = target;
+    sv.cameraShake = Math.max(sv.cameraShake, 0.24);
+    const tint = target.highRisk ? '#ffb74d' : '#6ef5e4';
+    emitScanWave(sv, target.x, target.y, 20, 215, tint, 0.95);
+    if (ps) {
+      emitScanBurst(ps, target.x, target.y, tint, 22);
+    }
+    addLogEntry(sv, elapsed, `发现异常：${target.name}`, '信号已破译，待舰长抉择', 'anomaly');
     audio?.playDiscovery?.();
+    outcome.triggeredAnomaly = target;
+    return outcome;
+  }
+
+  if (target.codex && !target.scanned) {
+    target.scanned = true;
+    target.scanProgress = 1;
+    sv.scannedIds.add(target.id);
+    sv.codexCount = sv.scannedIds.size;
+    sv.totalScans += 1;
+
+    ship.stardust = Math.round(ship.stardust + (target.stardustReward || 0));
+    if (target.fuelBonus) {
+      ship.fuel = Math.min(ship.maxFuel, +(ship.fuel + target.fuelBonus).toFixed(1));
+    }
+
+    applyBodyPerk(ship, target);
+    sv.cameraShake = Math.max(sv.cameraShake, 0.35);
+    emitScanWave(
+      sv,
+      target.x,
+      target.y,
+      target.radius * 0.6,
+      target.scanRadius * 1.15,
+      target.accentColor || '#5ff5e0',
+      1.0,
+    );
+    if (ps) {
+      emitScanBurst(ps, target.x, target.y, target.accentColor || '#5ff5e0', 26);
+    }
+    addLogEntry(
+      sv,
+      elapsed,
+      `录入：${target.name}（${sv.codexCount}/${CODEX_TOTAL}）`,
+      `+${target.stardustReward} 星尘 · ${target.perk}`,
+      'discovery',
+    );
+    spawnFloatingPopup(
+      sv,
+      target.x,
+      target.y - target.radius - 18,
+      `${target.name} +${target.stardustReward} 星尘`,
+      '#6ef5e4',
+    );
+    audio?.playDiscovery?.();
+
     if (sv.codexCount >= CODEX_TOTAL && !sv.beaconReady) {
       sv.beaconReady = true;
       addLogEntry(sv, elapsed, '《星尘图鉴》8/8 集齐', '归雁信标已共振，按 [Space] 归航', 'beacon');
     }
-    out.completedBody = t;
+
+    outcome.completedBody = target;
   }
-  return out;
+
+  return outcome;
 }
 
+/**
+ * Compute a concise, actionable Next Objective directive for the HUD (P2-1).
+ * Always returns `{ text, target, distanceKm, tone }`.
+ */
+export function computeNextObjective(ship, world, sv, sel = null) {
+  if (!ship || !world || !sv) {
+    return {
+      text: '下一步：启动勘测舰航行',
+      target: null,
+      distanceKm: 0,
+      tone: 'info',
+    };
+  }
+
+  // 1. Victory reached
+  if (sv.beaconActivated) {
+    return {
+      text: '下一步：归雁信标已点亮 · 远航达成',
+      target: world.beacon || null,
+      distanceKm: 0,
+      tone: 'gold',
+    };
+  }
+
+  // 2. Active anomaly decision awaiting captain input
+  if (sv.pendingAnomalyEvent && !sv.pendingAnomalyEvent.resolved) {
+    const anomaly = sv.pendingAnomalyEvent;
+    return {
+      text: `下一步：处理异常「${anomaly.name}」 [1]/[2]`,
+      target: anomaly,
+      distanceKm: distanceKmBetween(ship, anomaly),
+      tone: 'warning',
+    };
+  }
+
+  // 3. Ongoing scan in progress
+  if (sv.activeScan?.target) {
+    const scanTarget = sv.activeScan.target;
+    const pct = Math.round((sv.activeScan.progress || 0) * 100);
+    return {
+      text: `下一步：持续扫描「${scanTarget.name}」 ${pct}%`,
+      target: scanTarget,
+      distanceKm: distanceKmBetween(ship, scanTarget),
+      tone: 'discovery',
+    };
+  }
+
+  // 4. Low fuel warning when cruising below 22%
+  if (ship.fuel < 22) {
+    if (ship.ore >= ONBOARD_REFINE_ORE_COST) {
+      return {
+        text: '下一步：燃料告警 · 按 [F] 炼油补燃',
+        target: null,
+        distanceKm: 0,
+        tone: 'warning',
+      };
+    }
+    const station = (world.bodies || []).find((b) => b.id === 'oldport7');
+    const star = world.star;
+    const useStation =
+      station &&
+      ship.ore >= STATION_REFINE_ORE_COST &&
+      (!star ||
+        Math.hypot(station.x - ship.x, station.y - ship.y) <
+          Math.hypot(star.x - ship.x, star.y - ship.y));
+    const refuelTarget = useStation ? station : star;
+    if (refuelTarget) {
+      const km = distanceKmBetween(ship, refuelTarget);
+      const hint = useStation ? '按 [Space] 船坞换油' : '日冕圈采氢补燃';
+      return {
+        text: `下一步：赴「${refuelTarget.name}」 ${km} km · ${hint}`,
+        target: refuelTarget,
+        distanceKm: km,
+        tone: 'warning',
+      };
+    }
+  }
+
+  // 5. All 8 codex bodies catalogued — guide player to the Homebound Beacon
+  if (sv.codexCount >= CODEX_TOTAL && world.beacon) {
+    const beacon = world.beacon;
+    const dist = Math.hypot(beacon.x - ship.x, beacon.y - ship.y);
+    const km = worldUnitsToKm(dist);
+    if (dist <= Math.max(beacon.mineRadius || 230, 230)) {
+      return {
+        text: '下一步：抵达「归雁信标」 · 按 [Space] 跃迁',
+        target: beacon,
+        distanceKm: km,
+        tone: 'gold',
+      };
+    }
+    return {
+      text: `下一步：前往「归雁信标」 ${km} km · 按 [Space] 跃迁`,
+      target: beacon,
+      distanceKm: km,
+      tone: 'gold',
+    };
+  }
+
+  // 6. Guide to selected unscanned body/anomaly, or nearest remaining codex body
+  let nextTarget = null;
+  if (
+    sel &&
+    ((sel.codex && !sel.scanned) || (sel.kind === 'anomaly' && !sel.resolved))
+  ) {
+    nextTarget = sel;
+  } else {
+    let bestDist = Infinity;
+    for (const body of world.bodies || []) {
+      if (body.codex && !body.scanned) {
+        const d = Math.hypot(body.x - ship.x, body.y - ship.y);
+        if (d < bestDist) {
+          bestDist = d;
+          nextTarget = body;
+        }
+      }
+    }
+  }
+
+  if (nextTarget) {
+    const dist = Math.hypot(nextTarget.x - ship.x, nextTarget.y - ship.y);
+    const km = worldUnitsToKm(dist);
+    const inScan = dist <= (nextTarget.scanRadius || 200) * (ship.scanRangeMult || 1);
+    const tone = nextTarget.kind === 'anomaly' ? 'warning' : inScan ? 'discovery' : 'info';
+
+    if (inScan) {
+      return {
+        text: `下一步：锁定「${nextTarget.name}」 · 按 [E] 扫描`,
+        target: nextTarget,
+        distanceKm: km,
+        tone,
+      };
+    }
+    return {
+      text: `下一步：前往「${nextTarget.name}」 ${km} km · 按 [E] 扫描`,
+      target: nextTarget,
+      distanceKm: km,
+      tone,
+    };
+  }
+
+  return {
+    text: '下一步：自由巡航并勘测外环星域',
+    target: world.beacon || null,
+    distanceKm: distanceKmBetween(ship, world.beacon),
+    tone: 'info',
+  };
+}
+
+/**
+ * Calculate the complete voyage settlement score breakdown and captain rank.
+ */
 export function computeVoyageScore(ship, sv, elapsed) {
-  const stardustScore = Math.round((ship?.stardust || 0) * 1.5), codexScore = (sv?.codexCount || 0) * 260;
-  const anomalyScore = (sv?.totalAnomalies || 0) * 180, fuelBonus = Math.round((ship?.fuel || 0) * 4);
+  const stardustScore = Math.round((ship?.stardust || 0) * 1.5);
+  const codexScore = (sv?.codexCount || 0) * 260;
+  const anomalyScore = (sv?.totalAnomalies || 0) * 180;
+  const fuelBonus = Math.round((ship?.fuel || 0) * 4);
   const timeBonus = Math.max(0, Math.round(720 - (elapsed || 0) * 1.2));
   const total = stardustScore + codexScore + anomalyScore + fuelBonus + timeBonus;
-  const rank = total >= 4200 ? 'S · 星海拓荒者' : total >= 3200 ? 'A · 资深星图师' : total >= 2200 ? 'B · 远航勘测员' : 'C · 见习领航员';
-  return { total, stardustScore, codexScore, anomalyScore, fuelBonus, timeBonus, rank };
+
+  let rank = 'C · 见习领航员';
+  if (total >= 4200) {
+    rank = 'S · 星海拓荒者';
+  } else if (total >= 3200) {
+    rank = 'A · 资深星图师';
+  } else if (total >= 2200) {
+    rank = 'B · 远航勘测员';
+  }
+
+  return {
+    total,
+    stardustScore,
+    codexScore,
+    anomalyScore,
+    fuelBonus,
+    timeBonus,
+    rank,
+  };
 }
