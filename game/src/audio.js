@@ -1,24 +1,272 @@
-// Pure WebAudio synthesizer for Stardust Voyage v2 (zero external assets).
-export function createAudioEngine(){
-  let ctx=null,muted=false,tG=null,tO=null,tF=null,tL=0;
-  const ensure=(raw)=>{if(!raw&&muted)return null;const AC=typeof window!=='undefined'&&(window.AudioContext||window.webkitAudioContext);if(!AC)return null;if(!ctx)try{ctx=new AC();}catch{return null;}if(ctx.state==='suspended')ctx.resume().catch(()=>{});return ctx.state==='running'?ctx:null;};
-  const tone=(f0,f1,d,ty,g,dl=0)=>{const ac=ensure();if(!ac)return;const t0=ac.currentTime+dl,o=ac.createOscillator(),gn=ac.createGain();o.type=ty;o.frequency.setValueAtTime(f0,t0);if(f1!==f0)o.frequency.exponentialRampToValueAtTime(Math.max(20,f1),t0+d);gn.gain.setValueAtTime(1e-4,t0);gn.gain.linearRampToValueAtTime(g,t0+Math.min(.02,d*.25));gn.gain.exponentialRampToValueAtTime(1e-4,t0+d);o.connect(gn);gn.connect(ac.destination);o.start(t0);o.stop(t0+d+.02);};
-  const setThrustLevel=(lv)=>{
-    tL=Math.max(0,Math.min(1,Number(lv)||0));
-    if(muted||!ctx||ctx.state!=='running'){if(tG&&ctx)tG.gain.setTargetAtTime(1e-4,ctx.currentTime,.06);return;}
-    if(!tO){tO=ctx.createOscillator();tF=ctx.createBiquadFilter();tG=ctx.createGain();tO.type='sawtooth';tO.frequency.value=54;tF.type='lowpass';tF.frequency.value=180;tF.Q.value=2.2;tG.gain.value=1e-4;tO.connect(tF);tF.connect(tG);tG.connect(ctx.destination);tO.start();}
-    const t=ctx.currentTime;tG.gain.setTargetAtTime(tL>.02?.014+tL*.032:1e-4,t,.08);tO.frequency.setTargetAtTime(48+tL*38,t,.08);tF.frequency.setTargetAtTime(140+tL*260,t,.08);
-  };
-  const setMuted=(v)=>{muted=Boolean(v);if(muted&&tG&&ctx)tG.gain.setTargetAtTime(1e-4,ctx.currentTime,.04);else if(!muted)setThrustLevel(tL);};
-  return{
-    unlock:()=>ensure(true),setMuted,isMuted:()=>muted,toggleMute:()=>{setMuted(!muted);return muted;},setThrustLevel,
-    playSelect:()=>{tone(520,740,.09,'triangle',.045);tone(780,920,.06,'sine',.025,.03);},
-    playScanStart:()=>{tone(320,640,.22,'sine',.05);tone(640,960,.24,'triangle',.035,.09);},
-    playDiscovery:()=>[440,554.4,659.3,880].forEach((n,i)=>{tone(n,n*1.005,.34,'triangle',.055,i*.075);tone(n*2,n*2,.22,'sine',.02,i*.075+.02);}),
-    playMine:()=>{tone(220,145,.14,'sawtooth',.04);tone(620,860,.12,'triangle',.035,.05);tone(920,1180,.14,'sine',.03,.11);},
-    playWarning:()=>{tone(260,210,.14,'sawtooth',.045);tone(260,195,.16,'sawtooth',.045,.18);},
-    playChoice:()=>{tone(392,523.3,.14,'triangle',.05);tone(587.3,784,.22,'sine',.05,.09);},
-    playViewSwitch:()=>{tone(280,620,.18,'sine',.045);tone(620,420,.16,'triangle',.03,.08);},
-    playBeaconWin:()=>[261.6,329.6,392,523.3,659.3,784,1046.5].forEach((n,i)=>{tone(n,n*1.01,.65,'triangle',.055,i*.085);tone(n*.5,n*.5,.7,'sine',.03,i*.085);}),
+/**
+ * 《星尘远航 · Stardust Voyage》 v3 — Pure WebAudio Procedural Sound Engine
+ *
+ * Synthesizes all spacecraft thruster audio, navigation ticks, deep-scan sonar
+ * sweeps, discovery harmonics, extraction pulses, hazard warnings, anomaly
+ * decision confirmations, close-orbit view transitions, and beacon fanfares
+ * with zero external audio files or network dependencies.
+ */
+
+function getAudioContextCtor() {
+  if (typeof window === 'undefined') return null;
+  return window.AudioContext || window.webkitAudioContext || null;
+}
+
+/**
+ * Create a self-contained WebAudio procedural synthesizer.
+ */
+export function createAudioEngine() {
+  let ctx = null;
+  let masterGain = null;
+  let thrustGain = null;
+  let thrustFilter = null;
+  let thrustOsc = null;
+  let muted = false;
+  let initialized = false;
+  let unavailable = false;
+
+  /**
+   * Lazily construct the AudioContext, master bus, and continuous thruster bed.
+   * Fails safely with zero uncaught errors when WebAudio is unavailable or blocked.
+   */
+  function ensureContext() {
+    if (unavailable) return null;
+    if (initialized) return ctx;
+    const AudioCtx = getAudioContextCtor();
+    if (!AudioCtx) {
+      unavailable = true;
+      return null;
+    }
+
+    try {
+      ctx = new AudioCtx();
+      masterGain = ctx.createGain();
+      masterGain.gain.value = muted ? 0 : 0.32;
+      masterGain.connect(ctx.destination);
+
+      // Build continuous low-pass filtered noise + sub-bass bed for ship thrusters
+      const sampleRate = ctx.sampleRate || 44100;
+      const noiseBuffer = ctx.createBuffer(1, Math.floor(sampleRate * 1.5), sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      let seed = 1337;
+      for (let i = 0; i < data.length; i += 1) {
+        seed = (seed * 16807) % 2147483647;
+        data[i] = (seed / 1073741823.5 - 1) * 0.55;
+      }
+
+      const noiseSource = ctx.createBufferSource();
+      noiseSource.buffer = noiseBuffer;
+      noiseSource.loop = true;
+
+      thrustFilter = ctx.createBiquadFilter();
+      thrustFilter.type = 'lowpass';
+      thrustFilter.frequency.value = 180;
+      thrustFilter.Q.value = 1.4;
+
+      thrustGain = ctx.createGain();
+      thrustGain.gain.value = 0.0001;
+
+      thrustOsc = ctx.createOscillator();
+      thrustOsc.type = 'triangle';
+      thrustOsc.frequency.value = 54;
+
+      const subGain = ctx.createGain();
+      subGain.gain.value = 0.28;
+
+      noiseSource.connect(thrustFilter);
+      thrustOsc.connect(subGain);
+      subGain.connect(thrustFilter);
+      thrustFilter.connect(thrustGain);
+      thrustGain.connect(masterGain);
+
+      noiseSource.start();
+      thrustOsc.start();
+      initialized = true;
+    } catch {
+      ctx = null;
+      masterGain = null;
+      thrustGain = null;
+      thrustFilter = null;
+      thrustOsc = null;
+      initialized = false;
+      unavailable = true;
+    }
+    return ctx;
+  }
+
+  /**
+   * Schedule a shaped oscillator note on the master bus.
+   */
+  function playTone({
+    freq = 440,
+    endFreq = null,
+    type = 'sine',
+    duration = 0.16,
+    volume = 0.22,
+    delay = 0,
+    attack = 0.012,
+  }) {
+    if (muted || unavailable) return;
+    const ac = ensureContext();
+    if (!ac || !masterGain || ac.state !== 'running') return;
+
+    try {
+      const now = Number.isFinite(ac.currentTime) ? ac.currentTime : 0;
+      const start = now + Math.max(0, delay);
+      const safeDur = Math.max(0.02, duration);
+      const stop = start + safeDur;
+
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(20, freq), start);
+      if (endFreq !== null) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), stop);
+      }
+
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(
+        Math.max(0.0002, volume),
+        start + Math.min(attack, safeDur * 0.45),
+      );
+      gain.gain.exponentialRampToValueAtTime(0.0001, stop);
+
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore already-disconnected nodes
+        }
+      };
+      osc.start(start);
+      osc.stop(stop + 0.02);
+    } catch {
+      // Never propagate WebAudio errors into gameplay loop
+    }
+  }
+
+  function unlock() {
+    if (unavailable) return;
+    try {
+      const ac = ensureContext();
+      if (ac && ac.state === 'suspended') {
+        const promise = ac.resume();
+        if (promise && typeof promise.catch === 'function') {
+          promise.catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore suspended/autoplay rejections in headless browsers
+    }
+  }
+
+  function setMuted(nextMuted) {
+    muted = Boolean(nextMuted);
+    if (masterGain && ctx && ctx.state !== 'closed') {
+      try {
+        masterGain.gain.setTargetAtTime(muted ? 0 : 0.32, ctx.currentTime, 0.03);
+      } catch {
+        // Ignore AudioParam timing errors
+      }
+    }
+  }
+
+  function isMuted() {
+    return muted;
+  }
+
+  function toggleMute() {
+    setMuted(!muted);
+    return muted;
+  }
+
+  function setThrustLevel(level) {
+    if (unavailable || !ctx || !thrustGain || !thrustFilter || ctx.state !== 'running') return;
+    try {
+      const clamped = muted ? 0 : Math.max(0, Math.min(1, Number(level) || 0));
+      const now = ctx.currentTime;
+      thrustGain.gain.setTargetAtTime(clamped * 0.22, now, 0.06);
+      thrustFilter.frequency.setTargetAtTime(140 + clamped * 440, now, 0.08);
+      if (thrustOsc) {
+        thrustOsc.frequency.setTargetAtTime(48 + clamped * 34, now, 0.08);
+      }
+    } catch {
+      // Ignore WebAudio scheduling errors
+    }
+  }
+
+  function playSelect() {
+    playTone({ freq: 580, endFreq: 760, type: 'sine', duration: 0.08, volume: 0.14 });
+  }
+
+  function playScanStart() {
+    playTone({ freq: 340, endFreq: 680, type: 'sine', duration: 0.24, volume: 0.16 });
+    playTone({ freq: 510, endFreq: 1020, type: 'triangle', duration: 0.22, volume: 0.10, delay: 0.06 });
+  }
+
+  function playDiscovery() {
+    const chord = [523.25, 659.25, 783.99, 1046.5];
+    chord.forEach((hz, idx) => {
+      playTone({
+        freq: hz,
+        type: 'triangle',
+        duration: 0.34,
+        volume: 0.17 - idx * 0.02,
+        delay: idx * 0.075,
+      });
+    });
+  }
+
+  function playMine() {
+    playTone({ freq: 240, endFreq: 390, type: 'sawtooth', duration: 0.12, volume: 0.11 });
+    playTone({ freq: 480, endFreq: 660, type: 'triangle', duration: 0.15, volume: 0.13, delay: 0.05 });
+  }
+
+  function playWarning() {
+    playTone({ freq: 440, endFreq: 310, type: 'sawtooth', duration: 0.14, volume: 0.16 });
+    playTone({ freq: 420, endFreq: 280, type: 'sawtooth', duration: 0.16, volume: 0.16, delay: 0.17 });
+  }
+
+  function playChoice() {
+    playTone({ freq: 440, endFreq: 554.37, type: 'sine', duration: 0.16, volume: 0.16 });
+    playTone({ freq: 659.25, endFreq: 880, type: 'triangle', duration: 0.24, volume: 0.15, delay: 0.09 });
+  }
+
+  function playViewSwitch() {
+    playTone({ freq: 290, endFreq: 580, type: 'sine', duration: 0.18, volume: 0.14 });
+    playTone({ freq: 580, endFreq: 430, type: 'triangle', duration: 0.16, volume: 0.10, delay: 0.07 });
+  }
+
+  function playBeaconWin() {
+    const fanfare = [392.0, 523.25, 659.25, 783.99, 987.77, 1174.66];
+    fanfare.forEach((hz, idx) => {
+      playTone({
+        freq: hz,
+        type: idx % 2 === 0 ? 'triangle' : 'sine',
+        duration: 0.56,
+        volume: 0.18,
+        delay: idx * 0.095,
+      });
+    });
+  }
+
+  return {
+    unlock,
+    setMuted,
+    isMuted,
+    toggleMute,
+    setThrustLevel,
+    playSelect,
+    playScanStart,
+    playDiscovery,
+    playMine,
+    playWarning,
+    playChoice,
+    playViewSwitch,
+    playBeaconWin,
   };
 }
